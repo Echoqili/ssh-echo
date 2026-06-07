@@ -1,0 +1,68 @@
+{
+  "nav": {
+    "home": "Home",
+    "terminal": "Terminal",
+    "sftp": "Files",
+    "database": "Database",
+    "docker": "Docker",
+    "settings": "Settings"
+  },
+  "home": {
+    "title": "SSH ECHO",
+    "subtitle": "Lightweight, secure, zero-dependency SSH desktop client",
+    "newConnection": "New Connection",
+    "recentConnections": "Recent Connections",
+    "noConnections": "No connections yet",
+    "quickStart": "Quick Start",
+    "importFromSshConfig": "Import from ~/.ssh/config",
+    "features": {
+      "lightweight": {
+        "title": "Lightweight",
+        "desc": "8 MB installer, millisecond startup"
+      },
+      "secure": {
+        "title": "Zero Trust",
+        "desc": "Local encryption, zero telemetry, zero cloud"
+      },
+      "mcp": {
+        "title": "MCP Native",
+        "desc": "Seamless integration with ssh-licco"
+      }
+    }
+  },
+  "terminal": {
+    "title": "Terminal",
+    "newTab": "New Tab",
+    "connect": "Connect",
+    "disconnect": "Disconnect",
+    "clear": "Clear",
+    "search": "Search",
+    "commandPalette": "Command Palette",
+    "empty": "No active terminals",
+    "noActive": "No active terminal session",
+    "hints": {
+      "tab": "Complete",
+      "history": "History",
+      "accept": "Accept"
+    }
+  },
+  "sftp": {
+    "title": "File Manager",
+    "upload": "Upload",
+    "download": "Download"
+  },
+  "settings": {
+    "title": "Settings",
+    "appearance": "Appearance",
+    "theme": "Theme",
+    "language": "Language",
+    "terminal": "Terminal",
+    "fontFamily": "Font",
+    "fontSize": "Font Size",
+    "cursorBlink": "Cursor Blink",
+    "scrollback": "Scrollback",
+    "ssh": "SSH",
+    "security": "Security",
+    "encryption": "Encryption"
+  }
+}

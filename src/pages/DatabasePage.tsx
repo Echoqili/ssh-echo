@@ -1,0 +1,1023 @@
+import { useEffect, useMemo, useState } from "react";
+import { Link, useParams } from "react-router-dom";
+import Editor from "@monaco-editor/react";
+import {
+  ArrowLeft,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Clock,
+  Database as DatabaseIcon,
+  FolderOpen,
+  History as HistoryIcon,
+  Key,
+  Loader2,
+  Play,
+  Plus,
+  RefreshCw,
+  Table,
+  Trash2,
+  X,
+  XCircle,
+  Zap,
+} from "lucide-react";
+import { toast } from "sonner";
+import {
+  dbApi,
+  sshApi,
+  type ColumnInfo,
+  type DbConnectionConfig,
+  type DbType,
+  type QueryResult,
+  type SqlHistoryEntry,
+  type SshSession,
+  type TableInfo,
+} from "@/lib/tauri";
+import { cn, formatDuration } from "@/lib/utils";
+
+/**
+ * 数据库管理页面
+ *
+ * 三栏布局：
+ * - 左：连接列表（多连接并存）
+ * - 中：库/表树（按需展开）
+ * - 右：SQL 编辑器 + 结果表
+ */
+export function DatabasePage() {
+  const { connId: activeConnId } = useParams<{ connId?: string }>();
+
+  // 活跃连接池（conn_id -> 配置摘要）
+  const [connections, setConnections] = useState<
+    Record<string, { config: DbConnectionConfig; activeDb?: string }>
+  >({});
+  const [activeId, setActiveId] = useState<string | null>(activeConnId ?? null);
+  const [showConnDialog, setShowConnDialog] = useState(false);
+
+  // 树状态
+  const [databases, setDatabases] = useState<string[]>([]);
+  const [tables, setTables] = useState<Record<string, TableInfo[]>>({});
+  const [columns, setColumns] = useState<Record<string, ColumnInfo[]>>({});
+  const [expandedDbs, setExpandedDbs] = useState<Set<string>>(new Set());
+  const [expandedTables, setExpandedTables] = useState<Set<string>>(new Set());
+  const [treeLoading, setTreeLoading] = useState(false);
+
+  // SQL 编辑器
+  const [sql, setSql] = useState(
+    "-- 在此输入 SQL（Ctrl/Cmd+Enter 执行）\nSELECT 1;"
+  );
+  const [running, setRunning] = useState(false);
+  const [result, setResult] = useState<QueryResult | null>(null);
+  const [resultError, setResultError] = useState<string | null>(null);
+
+  // SQL 历史
+  const [history, setHistory] = useState<SqlHistoryEntry[]>([]);
+  const [showHistory, setShowHistory] = useState(false);
+
+  // 加载历史（每次执行后 / 连接切换时）
+  const reloadHistory = async (cid?: string) => {
+    try {
+      const list = await dbApi.historyList(cid);
+      setHistory(list);
+    } catch {
+      // 忽略
+    }
+  };
+
+  useEffect(() => {
+    if (showHistory) reloadHistory(activeId ?? undefined);
+  }, [showHistory, activeId]);
+
+  const activeConn = activeId ? connections[activeId] : null;
+
+  // 切换激活连接时刷新元数据
+  useEffect(() => {
+    if (activeId) {
+      refreshDatabases(activeId);
+    } else {
+      setDatabases([]);
+      setTables({});
+      setColumns({});
+    }
+  }, [activeId]);
+
+  // 首次进入：尝试恢复已存在的连接
+  useEffect(() => {
+    (async () => {
+      try {
+        const ids = await dbApi.listConnections();
+        // 这里只更新活跃 id，配置数据需要外部传入（持久化后续实现）
+        if (ids.length > 0 && !activeId) {
+          setActiveId(ids[0]);
+        }
+      } catch {
+        // 忽略
+      }
+    })();
+  }, []);
+
+  /** 刷新数据库列表 */
+  const refreshDatabases = async (cid: string) => {
+    if (!cid) return;
+    setTreeLoading(true);
+    try {
+      const dbs = await dbApi.listDatabases(cid);
+      setDatabases(dbs);
+      setTables({});
+      setColumns({});
+    } catch (e) {
+      toast.error(`获取数据库列表失败: ${e}`);
+    } finally {
+      setTreeLoading(false);
+    }
+  };
+
+  /** 展开/收起数据库（懒加载表） */
+  const toggleDb = async (db: string) => {
+    const next = new Set(expandedDbs);
+    if (next.has(db)) {
+      next.delete(db);
+      setExpandedDbs(next);
+    } else {
+      next.add(db);
+      setExpandedDbs(next);
+      if (!tables[db] && activeId) {
+        try {
+          const list = await dbApi.listTables(activeId, db);
+          setTables((m) => ({ ...m, [db]: list }));
+        } catch (e) {
+          toast.error(`获取 ${db} 的表失败: ${e}`);
+        }
+      }
+    }
+  };
+
+  /** 展开/收起表（懒加载列） */
+  const toggleTable = async (db: string, table: string) => {
+    const key = `${db}.${table}`;
+    const next = new Set(expandedTables);
+    if (next.has(key)) {
+      next.delete(key);
+      setExpandedTables(next);
+    } else {
+      next.add(key);
+      setExpandedTables(next);
+      if (!columns[key] && activeId) {
+        try {
+          const list = await dbApi.describeTable(activeId, db, table);
+          setColumns((m) => ({ ...m, [key]: list }));
+        } catch (e) {
+          toast.error(`描述表失败: ${e}`);
+        }
+      }
+    }
+  };
+
+  /** 断开连接 */
+  const handleDisconnect = async (cid: string) => {
+    try {
+      await dbApi.disconnect(cid);
+      const { [cid]: _, ...rest } = connections;
+      setConnections(rest);
+      if (activeId === cid) {
+        setActiveId(Object.keys(rest)[0] ?? null);
+      }
+      toast.success("已断开");
+    } catch (e) {
+      toast.error(`断开失败: ${e}`);
+    }
+  };
+
+  /** 点击表：填充 SELECT * LIMIT 100 */
+  const handleTableClick = (db: string, table: string) => {
+    setSql(`SELECT * FROM \`${db}\`.\`${table}\` LIMIT 100;`);
+    toggleTable(db, table);
+  };
+
+  /** 执行 SQL */
+  const handleRun = async () => {
+    if (!activeId || !sql.trim()) return;
+    setRunning(true);
+    setResultError(null);
+    try {
+      const r = await dbApi.execute(activeId, sql);
+      setResult(r);
+      if (!r.isQuery) {
+        toast.success(`已影响 ${r.affectedRows} 行 · ${formatDuration(r.executionTimeMs)}`);
+      }
+      // 刷新历史
+      reloadHistory(activeId);
+    } catch (e) {
+      setResultError(String(e));
+      toast.error(`执行失败: ${e}`);
+      reloadHistory(activeId);
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  /** 绑定快捷键：Ctrl/Cmd+Enter 执行 */
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+        e.preventDefault();
+        handleRun();
+      }
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  });
+
+  return (
+    <div className="flex h-full flex-col">
+      {/* Toolbar */}
+      <div className="flex h-10 shrink-0 items-center gap-2 border-b bg-card/50 px-3">
+        <Link
+          to="/"
+          className="flex h-7 w-7 items-center justify-center rounded text-muted-foreground hover:bg-accent"
+        >
+          <ArrowLeft className="h-4 w-4" />
+        </Link>
+        <h1 className="text-sm font-medium">数据库管理</h1>
+        {activeConn && (
+          <span className="ml-2 text-xs text-muted-foreground">
+            · {activeConn.config.username}@{activeConn.config.host}:
+            {activeConn.config.port}/{activeConn.config.database ?? "—"}
+          </span>
+        )}
+        <div className="ml-auto flex items-center gap-1">
+          <button
+            onClick={() => activeId && refreshDatabases(activeId)}
+            disabled={!activeId}
+            className="flex h-7 w-7 items-center justify-center rounded text-muted-foreground hover:bg-accent disabled:opacity-40"
+            title="刷新"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+          </button>
+          <button
+            onClick={() => setShowHistory((s) => !s)}
+            className={cn(
+              "flex h-7 items-center gap-1 rounded px-2 text-xs",
+              showHistory
+                ? "bg-accent text-foreground"
+                : "text-muted-foreground hover:bg-accent"
+            )}
+            title="历史记录"
+          >
+            <HistoryIcon className="h-3.5 w-3.5" /> 历史
+          </button>
+          <button
+            onClick={() => setShowConnDialog(true)}
+            className="flex h-7 items-center gap-1 rounded border bg-background px-2 text-xs hover:bg-accent"
+          >
+            <Plus className="h-3 w-3" /> 新建连接
+          </button>
+        </div>
+      </div>
+
+      <div className="flex flex-1 overflow-hidden">
+        {/* Left: Connections */}
+        <div className="w-52 shrink-0 overflow-y-auto border-r bg-card/30 p-2">
+          <div className="mb-2 flex items-center justify-between px-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+            <span>连接 ({Object.keys(connections).length})</span>
+            <button
+              onClick={() => setShowConnDialog(true)}
+              className="rounded p-0.5 hover:bg-accent"
+              title="新建"
+            >
+              <Plus className="h-3 w-3" />
+            </button>
+          </div>
+          {Object.keys(connections).length === 0 ? (
+            <div className="px-2 py-6 text-center text-xs text-muted-foreground">
+              暂无连接
+            </div>
+          ) : (
+            Object.entries(connections).map(([id, c]) => (
+              <div
+                key={id}
+                className={cn(
+                  "group flex items-center gap-2 rounded px-2 py-1.5 text-sm transition-colors",
+                  activeId === id ? "bg-accent" : "hover:bg-accent/50"
+                )}
+              >
+                <button
+                  onClick={() => setActiveId(id)}
+                  className="flex flex-1 items-center gap-2 truncate text-left"
+                >
+                  <DatabaseIcon
+                    className={cn(
+                      "h-3.5 w-3.5 shrink-0",
+                      c.config.dbType === "mysql"
+                        ? "text-orange-500"
+                        : "text-blue-500"
+                    )}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-xs font-medium">
+                      {c.config.name}
+                    </div>
+                    <div className="truncate text-[10px] text-muted-foreground">
+                      {c.config.host}:{c.config.port}
+                    </div>
+                  </div>
+                </button>
+                <button
+                  onClick={() => handleDisconnect(id)}
+                  className="hidden rounded p-0.5 text-muted-foreground hover:bg-destructive/20 hover:text-destructive group-hover:inline-flex"
+                  title="断开"
+                >
+                  <Trash2 className="h-3 w-3" />
+                </button>
+              </div>
+            ))
+          )}
+        </div>
+
+        {/* Middle: Object tree */}
+        <div className="w-60 shrink-0 overflow-y-auto border-r bg-card/30 p-2">
+          <div className="mb-1 flex items-center gap-1 px-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+            <span>对象</span>
+            {treeLoading && <Loader2 className="h-3 w-3 animate-spin" />}
+          </div>
+          {!activeId ? (
+            <div className="px-2 py-6 text-center text-xs text-muted-foreground">
+              请先创建连接
+            </div>
+          ) : databases.length === 0 ? (
+            <div className="px-2 py-6 text-center text-xs text-muted-foreground">
+              暂无数据
+            </div>
+          ) : (
+            databases
+              .filter((d) => !["information_schema", "performance_schema", "mysql", "sys"].includes(d))
+              .map((db) => {
+                const open = expandedDbs.has(db);
+                return (
+                  <div key={db}>
+                    <button
+                      onClick={() => toggleDb(db)}
+                      className="flex w-full items-center gap-1 rounded px-1 py-1 text-xs hover:bg-accent"
+                    >
+                      {open ? (
+                        <ChevronDown className="h-3 w-3" />
+                      ) : (
+                        <ChevronRight className="h-3 w-3" />
+                      )}
+                      <FolderOpen className="h-3.5 w-3.5 text-blue-500" />
+                      <span className="truncate">{db}</span>
+                      {tables[db] && (
+                        <span className="ml-auto text-[10px] text-muted-foreground">
+                          {tables[db].length}
+                        </span>
+                      )}
+                    </button>
+                    {open && tables[db] && (
+                      <div className="ml-4">
+                        {tables[db].map((t) => {
+                          const key = `${db}.${t.name}`;
+                          const tOpen = expandedTables.has(key);
+                          return (
+                            <div key={t.name}>
+                              <button
+                                onClick={() => handleTableClick(db, t.name)}
+                                className="flex w-full items-center gap-1 rounded px-1 py-0.5 text-xs hover:bg-accent"
+                              >
+                                {tOpen ? (
+                                  <ChevronDown className="h-3 w-3" />
+                                ) : (
+                                  <ChevronRight className="h-3 w-3" />
+                                )}
+                                <Table
+                                  className={cn(
+                                    "h-3 w-3",
+                                    t.tableType === "VIEW"
+                                      ? "text-purple-500"
+                                      : "text-orange-500"
+                                  )}
+                                />
+                                <span className="truncate">{t.name}</span>
+                                {t.rows != null && (
+                                  <span className="ml-auto text-[10px] text-muted-foreground">
+                                    {t.rows}
+                                  </span>
+                                )}
+                              </button>
+                              {tOpen && columns[key] && (
+                                <div className="ml-6 space-y-0.5 py-1">
+                                  {columns[key].map((col) => (
+                                    <div
+                                      key={col.name}
+                                      className="flex items-center gap-1 truncate text-[11px] text-muted-foreground"
+                                    >
+                                      {col.isPrimaryKey ? (
+                                        <Key className="h-2.5 w-2.5 text-yellow-500" />
+                                      ) : (
+                                        <span className="w-2.5" />
+                                      )}
+                                      <span className="truncate">{col.name}</span>
+                                      <span className="ml-auto text-[10px] opacity-60">
+                                        {col.dataType}
+                                      </span>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+          )}
+        </div>
+
+        {/* Right: Editor + Result */}
+        <div className="flex flex-1 flex-col overflow-hidden">
+          {/* Editor */}
+          <div className="flex h-1/2 min-h-[180px] flex-col border-b">
+            <div className="flex h-8 shrink-0 items-center gap-2 border-b bg-card/30 px-3">
+              <span className="text-xs font-medium">SQL 编辑器</span>
+              <span className="text-[10px] text-muted-foreground">
+                Ctrl/Cmd+Enter 执行
+              </span>
+              <button
+                onClick={handleRun}
+                disabled={!activeId || running}
+                className="ml-auto flex h-6 items-center gap-1 rounded bg-primary px-2 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-40"
+              >
+                {running ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : (
+                  <Play className="h-3 w-3" />
+                )}
+                运行
+              </button>
+            </div>
+            <div className="flex-1 overflow-hidden">
+              <Editor
+                height="100%"
+                defaultLanguage="sql"
+                theme="vs-dark"
+                value={sql}
+                onChange={(v) => setSql(v ?? "")}
+                options={{
+                  minimap: { enabled: false },
+                  fontSize: 13,
+                  fontFamily:
+                    "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+                  scrollBeyondLastLine: false,
+                  wordWrap: "on",
+                  automaticLayout: true,
+                  renderLineHighlight: "gutter",
+                }}
+              />
+            </div>
+          </div>
+
+          {/* Result */}
+          <div className="flex flex-1 flex-col overflow-hidden">
+            <div className="flex h-8 shrink-0 items-center gap-3 border-b bg-card/30 px-3 text-xs">
+              <span className="font-medium">结果</span>
+              {result && (
+                <>
+                  <span className="text-muted-foreground">
+                    {result.isQuery
+                      ? `${result.rows.length} 行`
+                      : `${result.affectedRows} 行受影响`}
+                  </span>
+                  <span className="text-muted-foreground">
+                    ⏱ {formatDuration(result.executionTimeMs)}
+                  </span>
+                  {result.isQuery && (
+                    <span className="text-muted-foreground">
+                      {result.columns.length} 列
+                    </span>
+                  )}
+                </>
+              )}
+              {resultError && (
+                <span className="text-destructive">错误</span>
+              )}
+            </div>
+
+            <div className="flex-1 overflow-auto">
+              {resultError ? (
+                <pre className="whitespace-pre-wrap p-3 font-mono text-xs text-destructive">
+                  {resultError}
+                </pre>
+              ) : !result ? (
+                <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
+                  尚无结果
+                </div>
+              ) : result.isQuery ? (
+                <ResultTable result={result} />
+              ) : (
+                <div className="p-3 text-xs">
+                  ✓ 操作成功
+                  {result.lastInsertId != null && (
+                    <span className="ml-2 text-muted-foreground">
+                      自增 ID: {result.lastInsertId}
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* History Panel (right side, conditional) */}
+        {showHistory && (
+          <HistoryPanel
+            entries={history}
+            onPick={(e) => setSql(e.sql)}
+            onClear={async () => {
+              await dbApi.historyClear();
+              reloadHistory(activeId ?? undefined);
+            }}
+          />
+        )}
+      </div>
+
+      {/* Connection Dialog */}
+      {showConnDialog && (
+        <ConnectionDialog
+          onClose={() => setShowConnDialog(false)}
+          onConnected={(id, config) => {
+            setConnections((m) => ({ ...m, [id]: { config } }));
+            setActiveId(id);
+            setShowConnDialog(false);
+            toast.success("已连接");
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+// ============= Connection Dialog =============
+
+function ConnectionDialog({
+  onClose,
+  onConnected,
+}: {
+  onClose: () => void;
+  onConnected: (id: string, config: DbConnectionConfig) => void;
+}) {
+  const [form, setForm] = useState<DbConnectionConfig>({
+    name: "",
+    dbType: "mysql",
+    host: "127.0.0.1",
+    port: 3306,
+    username: "root",
+    password: "",
+    database: "",
+  });
+  const [useTunnel, setUseTunnel] = useState(false);
+  const [sshSessions, setSshSessions] = useState<SshSession[]>([]);
+  const [tunnelCfg, setTunnelCfg] = useState({
+    sshSessionId: "",
+    remoteHost: "127.0.0.1",
+    remotePort: 3306,
+  });
+  const [connecting, setConnecting] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [testStatus, setTestStatus] = useState<
+    | { kind: "idle" }
+    | { kind: "success"; ms: number }
+    | { kind: "error"; msg: string }
+  >({ kind: "idle" });
+
+  useEffect(() => {
+    sshApi.listSessions().then(setSshSessions).catch(() => {});
+  }, []);
+
+  /** 构造当前表单的完整 config */
+  const buildConfig = (): DbConnectionConfig => ({
+    ...form,
+    sshTunnel:
+      useTunnel && tunnelCfg.sshSessionId ? { ...tunnelCfg } : undefined,
+  });
+
+  /** 测试连接（不写入管理器） */
+  const handleTest = async () => {
+    if (!form.host || !form.username) {
+      toast.error("请填写主机和用户名");
+      return;
+    }
+    setTesting(true);
+    setTestStatus({ kind: "idle" });
+    try {
+      const ms = await dbApi.testConnection(buildConfig());
+      setTestStatus({ kind: "success", ms });
+      toast.success(`连接成功 (${ms}ms)`);
+    } catch (e) {
+      const msg = String(e);
+      setTestStatus({ kind: "error", msg });
+      toast.error(`连接失败: ${msg}`);
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const handleConnect = async () => {
+    if (!form.host || !form.username) {
+      toast.error("请填写主机和用户名");
+      return;
+    }
+    setConnecting(true);
+    try {
+      const id = await dbApi.connect(buildConfig());
+      onConnected(id, buildConfig());
+    } catch (e) {
+      toast.error(`连接失败: ${e}`);
+    } finally {
+      setConnecting(false);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-[520px] rounded-lg border bg-card p-6 shadow-xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="mb-4 flex items-center justify-between">
+          <div>
+            <h2 className="text-lg font-semibold">新建数据库连接</h2>
+            <p className="text-xs text-muted-foreground">
+              通过 SSH 隧道直连远程数据库（v0.4）
+            </p>
+          </div>
+          <button
+            onClick={onClose}
+            className="rounded p-1 hover:bg-accent"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="grid gap-3">
+          <div className="grid grid-cols-3 gap-2">
+            <div className="col-span-2 space-y-1.5">
+              <label className="text-xs font-medium">连接名</label>
+              <input
+                placeholder="生产 MySQL"
+                value={form.name}
+                onChange={(e) =>
+                  setForm({ ...form, name: e.target.value })
+                }
+                className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus:border-primary"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium">类型</label>
+              <select
+                value={form.dbType}
+                onChange={(e) =>
+                  setForm({ ...form, dbType: e.target.value as DbType })
+                }
+                className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus:border-primary"
+              >
+                <option value="mysql">MySQL</option>
+                <option value="postgresql" disabled>
+                  PostgreSQL (v0.5)
+                </option>
+                <option value="sqlite" disabled>
+                  SQLite (v0.5)
+                </option>
+                <option value="redis" disabled>
+                  Redis (v0.5)
+                </option>
+                <option value="mongodb" disabled>
+                  MongoDB (v0.5)
+                </option>
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-3 gap-2">
+            <div className="col-span-2 space-y-1.5">
+              <label className="text-xs font-medium">主机</label>
+              <input
+                placeholder={useTunnel ? "127.0.0.1" : "192.168.1.10"}
+                value={form.host}
+                onChange={(e) => setForm({ ...form, host: e.target.value })}
+                className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus:border-primary"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium">端口</label>
+              <input
+                type="number"
+                value={form.port}
+                onChange={(e) =>
+                  setForm({ ...form, port: parseInt(e.target.value) || 3306 })
+                }
+                className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus:border-primary"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium">用户名</label>
+              <input
+                value={form.username}
+                onChange={(e) =>
+                  setForm({ ...form, username: e.target.value })
+                }
+                className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus:border-primary"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium">数据库（可选）</label>
+              <input
+                placeholder="留空则连接后选择"
+                value={form.database ?? ""}
+                onChange={(e) =>
+                  setForm({ ...form, database: e.target.value })
+                }
+                className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus:border-primary"
+              />
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-xs font-medium">密码</label>
+            <input
+              type="password"
+              value={form.password ?? ""}
+              onChange={(e) => setForm({ ...form, password: e.target.value })}
+              className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus:border-primary"
+            />
+          </div>
+
+          {/* SSH Tunnel */}
+          <div className="rounded-md border bg-card/50 p-3">
+            <label className="flex cursor-pointer items-center gap-2 text-xs">
+              <input
+                type="checkbox"
+                checked={useTunnel}
+                onChange={(e) => setUseTunnel(e.target.checked)}
+                className="h-3.5 w-3.5"
+              />
+              <span className="font-medium">通过 SSH 隧道连接（内网 DB）</span>
+            </label>
+            {useTunnel && (
+              <div className="mt-2 space-y-2">
+                {sshSessions.length === 0 ? (
+                  <div className="text-[11px] text-muted-foreground">
+                    ⚠️ 暂无可用 SSH 会话，请先在首页建立连接
+                  </div>
+                ) : (
+                  <select
+                    value={tunnelCfg.sshSessionId}
+                    onChange={(e) =>
+                      setTunnelCfg({
+                        ...tunnelCfg,
+                        sshSessionId: e.target.value,
+                      })
+                    }
+                    className="flex h-8 w-full rounded-md border border-input bg-background px-2 text-xs outline-none focus:border-primary"
+                  >
+                    <option value="">选择 SSH 会话…</option>
+                    {sshSessions.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.username}@{s.host} ({s.id.slice(0, 8)})
+                      </option>
+                    ))}
+                  </select>
+                )}
+                <div className="grid grid-cols-3 gap-2">
+                  <div className="col-span-2 space-y-1">
+                    <label className="text-[11px] text-muted-foreground">
+                      内网 DB 主机
+                    </label>
+                    <input
+                      value={tunnelCfg.remoteHost}
+                      onChange={(e) =>
+                        setTunnelCfg({
+                          ...tunnelCfg,
+                          remoteHost: e.target.value,
+                        })
+                      }
+                      className="flex h-8 w-full rounded-md border border-input bg-background px-2 text-xs outline-none focus:border-primary"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11px] text-muted-foreground">
+                      端口
+                    </label>
+                    <input
+                      type="number"
+                      value={tunnelCfg.remotePort}
+                      onChange={(e) =>
+                        setTunnelCfg({
+                          ...tunnelCfg,
+                          remotePort: parseInt(e.target.value) || 3306,
+                        })
+                      }
+                      className="flex h-8 w-full rounded-md border border-input bg-background px-2 text-xs outline-none focus:border-primary"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="mt-5 flex items-center justify-between gap-2">
+          {/* 测试状态内联展示 */}
+          <div className="min-h-6 flex-1 text-xs">
+            {testStatus.kind === "success" && (
+              <span className="inline-flex items-center gap-1 text-green-600">
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                连接成功 · {testStatus.ms}ms
+              </span>
+            )}
+            {testStatus.kind === "error" && (
+              <span
+                className="inline-flex max-w-full items-center gap-1 truncate text-destructive"
+                title={testStatus.msg}
+              >
+                <XCircle className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">{testStatus.msg}</span>
+              </span>
+            )}
+          </div>
+
+          <div className="flex gap-2">
+            <button
+              onClick={onClose}
+              className="inline-flex h-9 items-center rounded-md border px-4 text-sm transition-colors hover:bg-accent"
+            >
+              取消
+            </button>
+            <button
+              onClick={handleTest}
+              disabled={testing || connecting}
+              className="inline-flex h-9 items-center gap-1 rounded-md border bg-background px-4 text-sm transition-colors hover:bg-accent disabled:opacity-50"
+            >
+              {testing ? (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              ) : (
+                <Zap className="h-3 w-3" />
+              )}
+              测试连接
+            </button>
+            <button
+              onClick={handleConnect}
+              disabled={connecting}
+              className="inline-flex h-9 items-center gap-1 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
+            >
+              {connecting && <Loader2 className="h-3 w-3 animate-spin" />}
+              连接
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ============= History Panel =============
+
+function HistoryPanel({
+  entries,
+  onPick,
+  onClear,
+}: {
+  entries: SqlHistoryEntry[];
+  onPick: (e: SqlHistoryEntry) => void;
+  onClear: () => void;
+}) {
+  return (
+    <div className="flex w-72 shrink-0 flex-col overflow-hidden border-l bg-card/30">
+      <div className="flex h-8 shrink-0 items-center justify-between border-b bg-card/30 px-3">
+        <span className="flex items-center gap-1.5 text-xs font-medium">
+          <HistoryIcon className="h-3.5 w-3.5" /> 历史记录
+          <span className="text-muted-foreground">({entries.length}/50)</span>
+        </span>
+        <button
+          onClick={onClear}
+          disabled={entries.length === 0}
+          className="flex h-6 items-center gap-1 rounded px-1.5 text-[10px] text-muted-foreground hover:bg-accent disabled:opacity-40"
+        >
+          <Trash2 className="h-3 w-3" /> 清空
+        </button>
+      </div>
+      <div className="flex-1 overflow-y-auto">
+        {entries.length === 0 ? (
+          <div className="px-3 py-8 text-center text-xs text-muted-foreground">
+            暂无执行记录
+          </div>
+        ) : (
+          <ul className="divide-y divide-border/50">
+            {entries.map((e) => (
+              <li
+                key={e.id}
+                onClick={() => onPick(e)}
+                className="cursor-pointer px-3 py-2 transition-colors hover:bg-accent/50"
+                title={e.sql}
+              >
+                <div className="flex items-center gap-1.5 text-xs">
+                  {e.success ? (
+                    <CheckCircle2 className="h-3 w-3 shrink-0 text-green-500" />
+                  ) : (
+                    <XCircle className="h-3 w-3 shrink-0 text-destructive" />
+                  )}
+                  <span className="truncate font-medium">{e.summary}</span>
+                </div>
+                <div className="mt-0.5 flex items-center gap-2 text-[10px] text-muted-foreground">
+                  <Clock className="h-2.5 w-2.5" />
+                  <span>{formatDuration(e.executionTimeMs)}</span>
+                  <span>·</span>
+                  <span>{e.rowCount} 行</span>
+                  <span>·</span>
+                  <span>{formatRelativeTime(e.executedAt)}</span>
+                </div>
+                {e.error && (
+                  <div className="mt-0.5 truncate text-[10px] text-destructive">
+                    {e.error}
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** 把 Unix 毫秒转为相对时间（刚刚 / N 分钟前 / N 小时前 / YYYY-MM-DD） */
+function formatRelativeTime(ms: number): string {
+  const diff = Date.now() - ms;
+  if (diff < 60_000) return "刚刚";
+  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} 分钟前`;
+  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)} 小时前`;
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+// ============= Result Table =============
+
+function ResultTable({ result }: { result: QueryResult }) {
+  const formatCell = useMemo(
+    () => (v: string | number | boolean | null) => {
+      if (v === null) return <span className="text-muted-foreground">NULL</span>;
+      if (typeof v === "object") return JSON.stringify(v);
+      return String(v);
+    },
+    []
+  );
+
+  if (result.rows.length === 0) {
+    return (
+      <div className="flex h-full items-center justify-center p-3 text-xs text-muted-foreground">
+        查询成功 · 0 行
+      </div>
+    );
+  }
+
+  return (
+    <table className="w-full text-xs">
+      <thead className="sticky top-0 z-10 bg-card">
+        <tr className="border-b text-left text-[11px] font-medium text-muted-foreground">
+          <th className="w-12 px-2 py-1.5 text-right">#</th>
+          {result.columns.map((c) => (
+            <th key={c} className="px-2 py-1.5">
+              {c}
+            </th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {result.rows.map((row, i) => (
+          <tr
+            key={i}
+            className="border-b border-border/50 transition-colors hover:bg-accent/30"
+          >
+            <td className="w-12 px-2 py-1 text-right text-[10px] text-muted-foreground">
+              {i + 1}
+            </td>
+            {row.map((cell, j) => (
+              <td
+                key={j}
+                className="whitespace-nowrap px-2 py-1 font-mono"
+                title={cell === null ? "NULL" : String(cell)}
+              >
+                {formatCell(cell)}
+              </td>
+            ))}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}

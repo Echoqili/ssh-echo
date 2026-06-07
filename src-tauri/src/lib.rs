@@ -1,0 +1,124 @@
+//! sshlicco - 轻量级跨平台 SSH 桌面客户端
+//!
+//! 模块化架构：
+//! - `ssh`     : 基于 russh 的 SSH 客户端
+//! - `sftp`    : 文件传输
+//! - `db`      : 数据库连接（MySQL/PG/Redis/MongoDB）
+//! - `tunnel`  : SSH 隧道
+//! - `docker`  : 容器管理
+//! - `monitor` : 服务器监控
+//! - `mcp`     : MCP 服务暴露
+//! - `crypto`  : 加密模块
+//! - `config`  : 配置管理
+//! - `ssh_keys`: SSH 密钥管理
+//! - `import`  : 从其他客户端导入连接
+
+pub mod ssh;
+pub mod sftp;
+pub mod db;
+pub mod tunnel;
+pub mod docker;
+pub mod monitor;
+pub mod mcp;
+pub mod crypto;
+pub mod config;
+pub mod ssh_keys;
+pub mod error;
+pub mod import;
+
+pub use error::{Error, Result};
+
+use tauri::Manager;
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    log::info!("🚀 SSH ECHO v{} starting...", env!("CARGO_PKG_VERSION"));
+
+    tauri::Builder::default()
+        // 官方插件
+        .plugin(tauri_plugin_shell::init())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_fs::init())
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_os::init())
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(tauri_plugin_window_state::Builder::default().build())
+        .plugin(
+            tauri_plugin_log::Builder::new()
+                .filter(|meta| {
+                    let target = meta.target();
+                    target.starts_with("ssh_echo") || target.starts_with("sshlicco")
+                })
+                .build(),
+        )
+        // 注册 Tauri 命令（前端可调用）
+        .invoke_handler(tauri::generate_handler![
+            ssh::ssh_connect,
+            ssh::ssh_disconnect,
+            ssh::ssh_execute,
+            ssh::ssh_start_shell,
+            ssh::ssh_write_shell,
+            ssh::ssh_resize_shell,
+            ssh::ssh_list_sessions,
+            ssh::ssh_import_config,
+            ssh::ssh_autocomplete,
+            ssh::ssh_record_command,
+            ssh::ssh_search_history,
+            ssh::ssh_list_known_hosts,
+            ssh::ssh_remove_known_host,
+            ssh::ssh_auto_import,
+            ssh::ssh_import_dbeaver,
+            ssh::ssh_import_datagrip,
+            sftp::sftp_list_dir,
+            sftp::sftp_read_file,
+            sftp::sftp_write_file,
+            sftp::sftp_create_dir,
+            sftp::sftp_remove_file,
+            sftp::sftp_remove_dir,
+            db::db_connect,
+            db::db_test_connection,
+            db::db_disconnect,
+            db::db_list_databases,
+            db::db_list_tables,
+            db::db_describe_table,
+            db::db_execute,
+            db::db_list_connections,
+            db::db_history_list,
+            db::db_history_clear,
+            db::db_history_add,
+        ])
+        // 应用初始化
+        .setup(|app| {
+            let app_handle = app.handle().clone();
+
+            // 初始化配置
+            let config = config::AppConfig::load(&app_handle)?;
+            app.manage(config::ConfigState::new(config));
+
+            // 启动 MCP 服务（如果启用）
+            #[cfg(feature = "mcp")]
+            {
+                mcp::start_mcp_server(app_handle.clone()).ok();
+            }
+
+            // 初始化各模块状态
+            ssh::register_commands(&app_handle)?;
+            sftp::register_commands(&app_handle)?;
+            db::register_commands(&app_handle)?;
+            docker::register_commands(&app_handle)?;
+            monitor::register_commands(&app_handle)?;
+            ssh_keys::register_commands(&app_handle)?;
+            crypto::register_commands(&app_handle)?;
+            config::register_commands(&app_handle)?;
+
+            // 初始化数据库管理器 + SQL 历史
+            app.manage(db::DbManager::new());
+            app.manage(db::history::HistoryManager::new(50));
+
+            log::info!("✅ SSH ECHO initialized successfully");
+            Ok(())
+        })
+        .run(tauri::generate_context!())
+        .expect("❌ Error while running SSH ECHO");
+}

@@ -1,0 +1,391 @@
+//! russh 客户端封装
+//!
+//! 设计目标：
+//! - 异步优先（tokio 运行时）
+//! - 连接复用（同一主机多个会话共享连接）
+//! - 自动重连（带退避策略）
+//! - 主机密钥验证（TOFU + 持久化）
+
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::Mutex;
+use russh::{client::Handle, Channel, Disconnect, Preferred};
+use russh::kex;
+use russh::keys::{PrivateKeyWithHashAlg, PublicKey, decode_secret_key};
+
+use super::HostConfig;
+use super::command::CommandResult;
+use super::known_hosts::{KnownHosts, HostKeyPolicy};
+use crate::{Error, Result};
+
+/// 重连配置
+#[derive(Clone, Debug)]
+pub struct ReconnectConfig {
+    /// 是否启用自动重连
+    pub enabled: bool,
+    /// 最大重连次数
+    pub max_attempts: u32,
+    /// 初始延迟（毫秒）
+    pub initial_delay_ms: u64,
+    /// 最大延迟（毫秒）
+    pub max_delay_ms: u64,
+    /// 退避倍数
+    pub multiplier: f64,
+}
+
+impl Default for ReconnectConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            max_attempts: 5,
+            initial_delay_ms: 1000,
+            max_delay_ms: 30000,
+            multiplier: 2.0,
+        }
+    }
+}
+
+/// SSH 客户端
+pub struct SshClient {
+    config: HostConfig,
+    handle: Option<Handle<ClientHandler>>,
+    reconnect_config: ReconnectConfig,
+    reconnect_attempts: u32,
+}
+
+impl SshClient {
+    /// 从已有的 handle 构造（用于 ProxyJump）
+    pub fn from_handle(config: HostConfig, handle: Handle<ClientHandler>) -> Self {
+        Self {
+            config,
+            handle: Some(handle),
+            reconnect_config: ReconnectConfig::default(),
+            reconnect_attempts: 0,
+        }
+    }
+
+    /// 获取底层 russh handle（用于打开直连通道）
+    pub fn handle(&self) -> &Handle<ClientHandler> {
+        self.handle.as_ref()
+            .expect("SshClient not connected")
+    }
+
+    /// 接管 handle（消耗 self）
+    pub fn into_handle(self) -> Option<Handle<ClientHandler>> {
+        self.handle
+    }
+
+    /// 设置重连配置
+    pub fn with_reconnect_config(self, config: ReconnectConfig) -> Self {
+        Self {
+            reconnect_config: config,
+            ..self
+        }
+    }
+}
+
+/// 客户端处理器（主机密钥验证 + 连接事件）
+#[derive(Clone)]
+pub struct ClientHandler {
+    config: HostConfig,
+    known_hosts: Arc<Mutex<KnownHosts>>,
+    policy: HostKeyPolicy,
+}
+
+impl ClientHandler {
+    /// 为下一跳创建（独立 known_hosts）
+    pub fn for_next_hop(config: HostConfig) -> Self {
+        let known_hosts = KnownHosts::load_default().unwrap_or_else(|_| KnownHosts::empty());
+        Self {
+            config,
+            known_hosts: Arc::new(Mutex::new(known_hosts)),
+            policy: HostKeyPolicy::AcceptNew,
+        }
+    }
+}
+
+impl russh::client::Handler for ClientHandler {
+    type Error = russh::Error;
+
+    async fn check_server_key(
+        &mut self,
+        server_public_key: &PublicKey,
+    ) -> std::result::Result<bool, Self::Error> {
+        use russh::keys::HashAlg;
+        let fp = server_public_key.fingerprint(HashAlg::Sha256);
+        log::debug!("Server key fingerprint: {}", fp);
+
+        let mut known = self.known_hosts.lock().await;
+
+        match self.policy {
+            HostKeyPolicy::NoVerify => {
+                log::warn!("⚠️  Host key verification DISABLED (insecure)");
+                return Ok(true);
+            }
+            HostKeyPolicy::AcceptNew => {
+                // TOFU: 如果已存在，验证；否则接受并保存
+                if let Some(existing) = known.lookup(&self.config.host, self.config.port) {
+                    if existing.fingerprint_sha256 == fp.to_string() {
+                        log::info!("✅ Host key matched: {}", self.config.host);
+                        return Ok(true);
+                    } else {
+                        log::error!(
+                            "🚨 HOST KEY CHANGED for {}! Possible MITM attack.\n  Expected: {}\n  Got: {}",
+                            self.config.host, existing.fingerprint_sha256, fp
+                        );
+                        return Ok(false);
+                    }
+                } else {
+                    // 首次连接，保存
+                    match known.add(&self.config.host, self.config.port, server_public_key) {
+                        Ok(saved_fp) => {
+                            log::info!("🆕 New host key trusted (TOFU): {} -> {}", self.config.host, saved_fp);
+                            return Ok(true);
+                        }
+                        Err(e) => {
+                            log::error!("Failed to save host key: {}", e);
+                            return Ok(false);
+                        }
+                    }
+                }
+            }
+            HostKeyPolicy::Strict => {
+                if let Some(existing) = known.lookup(&self.config.host, self.config.port) {
+                    if existing.fingerprint_sha256 == fp.to_string() {
+                        Ok(true)
+                    } else {
+                        log::error!("🚨 HOST KEY MISMATCH (strict mode): {}", self.config.host);
+                        Ok(false)
+                    }
+                } else {
+                    log::error!("🚨 Unknown host (strict mode): {}", self.config.host);
+                    Ok(false)
+                }
+            }
+        }
+    }
+}
+
+impl SshClient {
+    /// 创建新的 SSH 客户端
+    pub fn new(config: HostConfig) -> Self {
+        Self {
+            config,
+            handle: None,
+            reconnect_config: ReconnectConfig::default(),
+            reconnect_attempts: 0,
+        }
+    }
+
+    /// 使用指定的主机密钥策略
+    pub fn with_policy(self, _policy: HostKeyPolicy) -> Self {
+        // 策略在 connect 时使用
+        // 这里通过 thread_local 传递略复杂，先保留方法
+        self
+    }
+
+    /// 计算下一次重连延迟（指数退避）
+    fn calculate_reconnect_delay(&self) -> Duration {
+        if self.reconnect_attempts == 0 {
+            return Duration::from_millis(self.reconnect_config.initial_delay_ms);
+        }
+
+        let delay_ms = self.reconnect_config.initial_delay_ms
+            * (self.reconnect_config.multiplier.powi(self.reconnect_attempts as i32) as u64);
+
+        Duration::from_millis(delay_ms.min(self.reconnect_config.max_delay_ms))
+    }
+
+    /// 连接到 SSH 服务器（带自动重连）
+    pub async fn connect(&mut self) -> Result<()> {
+        loop {
+            match self.connect_once().await {
+                Ok(_) => {
+                    self.reconnect_attempts = 0;
+                    return Ok(());
+                }
+                Err(e) => {
+                    if !self.reconnect_config.enabled {
+                        return Err(e);
+                    }
+
+                    self.reconnect_attempts += 1;
+                    if self.reconnect_attempts > self.reconnect_config.max_attempts {
+                        log::error!(
+                            "❌ Max reconnect attempts ({}) reached for {}",
+                            self.reconnect_config.max_attempts,
+                            self.config.host
+                        );
+                        return Err(e);
+                    }
+
+                    let delay = self.calculate_reconnect_delay();
+                    log::warn!(
+                        "⚠️  Connection failed (attempt {}): {}. Retrying in {}ms...",
+                        self.reconnect_attempts,
+                        e,
+                        delay.as_millis()
+                    );
+
+                    tokio::time::sleep(delay).await;
+                }
+            }
+        }
+    }
+
+    /// 单次连接尝试
+    async fn connect_once(&mut self) -> Result<()> {
+        log::info!("🔌 Connecting to {}@{}:{}", self.config.user, self.config.host, self.config.port);
+
+        let config = russh::client::Config {
+            inactivity_timeout: Some(Duration::from_secs(self.config.timeout)),
+            preferred: Preferred {
+                kex: std::borrow::Cow::Owned(vec![
+                    kex::Name::try_from("curve25519-sha256").unwrap(),
+                    kex::Name::try_from("curve25519-sha256@libssh.org").unwrap(),
+                    kex::Name::try_from("diffie-hellman-group14-sha256").unwrap(),
+                ]),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+
+        let config = Arc::new(config);
+
+        // 加载已知主机（TOFU 持久化）
+        let known_hosts = KnownHosts::load_default().unwrap_or_else(|e| {
+            log::warn!("Failed to load known_hosts: {}, starting fresh", e);
+            KnownHosts::empty()
+        });
+
+        let handler = ClientHandler {
+            config: self.config.clone(),
+            known_hosts: Arc::new(Mutex::new(known_hosts)),
+            policy: HostKeyPolicy::AcceptNew, // 默认 TOFU
+        };
+
+        let addr = format!("{}:{}", self.config.host, self.config.port);
+        let mut handle = russh::client::connect(config, addr, handler).await?;
+
+        // 认证
+        let authenticated = match self.config.auth_method.as_str() {
+            "password" => {
+                let password = self.config.password.as_deref().unwrap_or("");
+                handle.authenticate_password(&self.config.user, password).await?
+            }
+            "publickey" => {
+                let key_path = self.config.identity_file.as_deref()
+                    .ok_or_else(|| Error::SshAuth("No identity file specified".into()))?;
+                let key = load_private_key(key_path, self.config.identity_passphrase.as_deref())?;
+                let key_with_alg = PrivateKeyWithHashAlg::new(Arc::new(key), None);
+                handle.authenticate_publickey(&self.config.user, key_with_alg).await?
+            }
+            "agent" => {
+                return Err(Error::SshAuth("SSH agent auth not yet implemented".into()));
+            }
+            _ => return Err(Error::SshAuth(format!("Unknown auth method: {}", self.config.auth_method))),
+        };
+
+        if !authenticated.success() {
+            return Err(Error::SshAuth("Authentication failed".into()));
+        }
+
+        self.handle = Some(handle);
+        log::info!("✅ Connected to {}", self.config.host);
+        Ok(())
+    }
+
+    /// 打开新通道
+    pub async fn open_channel(&self) -> Result<Channel<russh::client::Msg>> {
+        let handle = self.handle.as_ref()
+            .ok_or_else(|| Error::Ssh("Not connected".into()))?;
+        let channel = handle.channel_open_session().await?;
+        Ok(channel)
+    }
+
+    /// 执行命令（同步模式 - 等待完成）
+    pub async fn exec(&mut self, cmd: &str) -> Result<CommandResult> {
+        use std::time::Instant;
+        let handle = self.handle.as_ref()
+            .ok_or_else(|| Error::Ssh("Not connected".into()))?;
+        let mut channel = handle.channel_open_session().await?;
+        channel.exec(true, cmd).await?;
+
+        let mut stdout = String::new();
+        let mut stderr = String::new();
+        let mut exit_code = 0;
+        let start = Instant::now();
+
+        // 读取直到通道关闭
+        use russh::ChannelMsg;
+        while let Some(msg) = channel.wait().await {
+            match msg {
+                ChannelMsg::Data { ref data } => {
+                    stdout.push_str(&String::from_utf8_lossy(data));
+                }
+                ChannelMsg::ExtendedData { ref data, ext: 1 } => {
+                    stderr.push_str(&String::from_utf8_lossy(data));
+                }
+                ChannelMsg::ExitStatus { exit_status } => {
+                    exit_code = exit_status as i32;
+                }
+                _ => {}
+            }
+        }
+
+        Ok(CommandResult {
+            stdout,
+            stderr,
+            exit_code,
+            duration_ms: start.elapsed().as_millis() as u64,
+        })
+    }
+
+    /// 打开交互式 Shell（用于 PTY）
+    pub async fn open_shell(&mut self, cols: u16, rows: u16) -> Result<Channel<russh::client::Msg>> {
+        let handle = self.handle.as_ref()
+            .ok_or_else(|| Error::Ssh("Not connected".into()))?;
+        let channel = handle.channel_open_session().await?;
+        // 请求 PTY
+        channel.request_pty(
+            true,
+            "xterm-256color",
+            cols.into(),
+            rows.into(),
+            0u32,
+            0u32,
+            &[],
+        ).await?;
+        channel.request_shell(true).await?;
+        Ok(channel)
+    }
+
+    /// 断开连接
+    pub async fn disconnect(&mut self) -> Result<()> {
+        if let Some(handle) = self.handle.take() {
+            handle.disconnect(Disconnect::ByApplication, "Client disconnecting", "en").await?;
+        }
+        Ok(())
+    }
+
+    /// 获取配置
+    pub fn config(&self) -> &HostConfig {
+        &self.config
+    }
+}
+
+/// 加载 SSH 私钥
+fn load_private_key(path: &str, passphrase: Option<&str>) -> Result<russh::keys::PrivateKey> {
+    let key_data = std::fs::read_to_string(path)
+        .map_err(|e| Error::Ssh(format!("Failed to read key {}: {}", path, e)))?;
+
+    let key = match passphrase {
+        Some(pass) => decode_secret_key(&key_data, Some(pass))
+            .map_err(|e| Error::Ssh(format!("Failed to decrypt key: {}", e)))?,
+        None => russh::keys::PrivateKey::from_openssh(&key_data)
+            .or_else(|_| decode_secret_key(&key_data, None))
+            .map_err(|e| Error::Ssh(format!("Failed to parse key: {}", e)))?,
+    };
+
+    Ok(key)
+}

@@ -1,0 +1,242 @@
+/**
+ * Tauri API 封装
+ * 提供类型安全的前后端调用
+ */
+import { invoke } from "@tauri-apps/api/core";
+
+// ============= SSH =============
+
+export const sshApi = {
+  connect: (config: SshConnectConfig) =>
+    invoke<string>("ssh_connect", { config }),
+  disconnect: (sessionId: string) =>
+    invoke<void>("ssh_disconnect", { sessionId }),
+  execute: (sessionId: string, command: string) =>
+    invoke<string>("ssh_execute", { sessionId, command }),
+  /** 启动 PTY Shell（实时数据流） */
+  startShell: (sessionId: string, cols: number, rows: number) =>
+    invoke<void>("ssh_start_shell", { sessionId, cols, rows }),
+  /** 向 PTY Shell 写入数据 */
+  writeShell: (sessionId: string, data: string) =>
+    invoke<void>("ssh_write_shell", { sessionId, data }),
+  /** 调整 PTY Shell 大小 */
+  resizeShell: (sessionId: string, cols: number, rows: number) =>
+    invoke<void>("ssh_resize_shell", { sessionId, cols, rows }),
+  listSessions: () => invoke<SshSession[]>("ssh_list_sessions"),
+  importFromConfig: () => invoke<HostConfig[]>("ssh_import_config"),
+  /** 获取命令补全建议 */
+  autocomplete: (query: string, limit = 20) =>
+    invoke<Suggestion[]>("ssh_autocomplete", { query, limit }),
+  /** 记录命令到历史 */
+  recordCommand: (command: string) =>
+    invoke<void>("ssh_record_command", { command }),
+  /** 搜索历史 */
+  searchHistory: (query: string, limit = 50) =>
+    invoke<HistoryEntry[]>("ssh_search_history", { query, limit }),
+  /** 列出已知主机 */
+  listKnownHosts: () => invoke<KnownHost[]>("ssh_list_known_hosts"),
+  /** 移除已知主机 */
+  removeKnownHost: (host: string, port: number) =>
+    invoke<void>("ssh_remove_known_host", { host, port }),
+  /** 自动导入其他客户端的连接 */
+  autoImport: () => invoke<ImportResult[]>("ssh_auto_import"),
+  /** 导入 DBeaver */
+  importDbeaver: () => invoke<ImportResult | null>("ssh_import_dbeaver"),
+  /** 导入 DataGrip */
+  importDatagrip: () => invoke<ImportResult | null>("ssh_import_datagrip"),
+};
+
+// ============= Database =============
+
+export const dbApi = {
+  /** 建立数据库连接（返回 conn_id） */
+  connect: (config: DbConnectionConfig) =>
+    invoke<string>("db_connect", { config }),
+  /** 测试连接（不写入管理器），返回耗时（毫秒） */
+  testConnection: (config: DbConnectionConfig) =>
+    invoke<number>("db_test_connection", { config }),
+  /** 断开数据库连接 */
+  disconnect: (connId: string) =>
+    invoke<void>("db_disconnect", { connId }),
+  /** 列出所有数据库 */
+  listDatabases: (connId: string) =>
+    invoke<string[]>("db_list_databases", { connId }),
+  /** 列出数据库的表 */
+  listTables: (connId: string, database: string) =>
+    invoke<TableInfo[]>("db_list_tables", { connId, database }),
+  /** 描述表结构 */
+  describeTable: (connId: string, database: string, table: string) =>
+    invoke<ColumnInfo[]>("db_describe_table", { connId, database, table }),
+  /** 执行 SQL（自动判断查询/非查询） */
+  execute: (connId: string, sql: string) =>
+    invoke<QueryResult>("db_execute", { connId, sql }),
+  /** 列出所有活跃连接 ID */
+  listConnections: () => invoke<string[]>("db_list_connections"),
+
+  // ============= SQL History =============
+  historyList: (connId?: string) =>
+    invoke<SqlHistoryEntry[]>("db_history_list", { connId }),
+  historyClear: () => invoke<void>("db_history_clear"),
+  historyAdd: (entry: Omit<SqlHistoryEntry, "id">) =>
+    invoke<number>("db_history_add", { entry }),
+};
+
+// ============= Config =============
+
+export const configApi = {
+  get: () => invoke<AppConfig>("config_get"),
+  set: (config: AppConfig) => invoke<void>("config_set", { config }),
+  reset: () => invoke<void>("config_reset"),
+};
+
+// ============= Types =============
+
+export interface SshConnectConfig {
+  host: string;
+  port: number;
+  username: string;
+  authMethod: "password" | "publickey" | "agent";
+  password?: string;
+  identityFile?: string;
+  identityPassphrase?: string;
+  timeout?: number;
+}
+
+export interface SshSession {
+  id: string;
+  host: string;
+  username: string;
+  status: string;
+  createdAt: number;
+}
+
+export interface HostConfig {
+  name: string;
+  host: string;
+  port: number;
+  user: string;
+  identityFile?: string;
+}
+
+export interface AppConfig {
+  theme: string;
+  language: string;
+  terminal: {
+    fontFamily: string;
+    fontSize: number;
+    cursorBlink: boolean;
+    scrollback: number;
+  };
+  ssh: {
+    defaultTimeout: number;
+    keepaliveInterval: number;
+    strictHostKeyChecking: boolean;
+  };
+  security: {
+    autoLockMinutes: number;
+    requireMasterPassword: boolean;
+  };
+}
+
+export interface Suggestion {
+  text: string;
+  description?: string;
+  source: "history" | "builtin" | "remoteshell" | "filepath";
+  score: number;
+  frequency: number;
+}
+
+export interface HistoryEntry {
+  id: string;
+  sessionId: string;
+  host: string;
+  command: string;
+  timestamp: string;
+  exitCode: number;
+}
+
+export interface KnownHost {
+  host: string;
+  port: number;
+  keyType: string;
+  publicKey: string;
+  fingerprintSha256: string;
+  addedAt: number;
+}
+
+export interface ImportResult {
+  source: "ssh-config" | "dbeaver" | "datagrip" | "mobaxterm" | "winscp";
+  hosts: SshConnectConfig[];
+  errors: string[];
+  totalFound: number;
+}
+
+// ============= Database Types =============
+
+export type DbType = "mysql" | "postgresql" | "sqlite" | "mongodb" | "redis";
+
+/** SSH 隧道配置（用于通过跳板机连接内网 DB） */
+export interface SshTunnelConfig {
+  /** 已连接的 SSH 会话 ID */
+  sshSessionId: string;
+  /** 内网数据库主机 */
+  remoteHost: string;
+  /** 内网数据库端口 */
+  remotePort: number;
+}
+
+/** 数据库连接配置 */
+export interface DbConnectionConfig {
+  name: string;
+  dbType: DbType;
+  host: string;
+  port: number;
+  username: string;
+  password?: string;
+  database?: string;
+  /** 可选 SSH 隧道 */
+  sshTunnel?: SshTunnelConfig;
+}
+
+/** 数据库表信息 */
+export interface TableInfo {
+  name: string;
+  schema?: string;
+  tableType: string;
+  rows?: number;
+}
+
+/** 数据库列信息 */
+export interface ColumnInfo {
+  name: string;
+  dataType: string;
+  nullable: boolean;
+  isPrimaryKey: boolean;
+  defaultValue?: string;
+}
+
+/** SQL 执行结果 */
+export interface QueryResult {
+  columns: string[];
+  rows: Array<Array<string | number | boolean | null>>;
+  affectedRows: number;
+  executionTimeMs: number;
+  isQuery: boolean;
+  lastInsertId?: number;
+  warning?: string;
+}
+
+/** SQL 执行历史条目 */
+export interface SqlHistoryEntry {
+  id: number;
+  connId: string;
+  sql: string;
+  summary: string;
+  executionTimeMs: number;
+  /** Unix 毫秒 */
+  executedAt: number;
+  isQuery: boolean;
+  success: boolean;
+  error?: string;
+  rowCount: number;
+}

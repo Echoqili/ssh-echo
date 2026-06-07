@@ -1,0 +1,68 @@
+{
+  "nav": {
+    "home": "首页",
+    "terminal": "终端",
+    "sftp": "文件",
+    "database": "数据库",
+    "docker": "容器",
+    "settings": "设置"
+  },
+  "home": {
+    "title": "SSH ECHO",
+    "subtitle": "轻量、安全、零依赖的 SSH 桌面客户端",
+    "newConnection": "新建连接",
+    "recentConnections": "最近连接",
+    "noConnections": "暂无连接",
+    "quickStart": "快速开始",
+    "importFromSshConfig": "从 ~/.ssh/config 导入",
+    "features": {
+      "lightweight": {
+        "title": "极轻量",
+        "desc": "8 MB 安装包，毫秒级启动"
+      },
+      "secure": {
+        "title": "零信任",
+        "desc": "本地加密，零遥测，零云端"
+      },
+      "mcp": {
+        "title": "MCP 原生",
+        "desc": "与 ssh-licco 生态无缝联动"
+      }
+    }
+  },
+  "terminal": {
+    "title": "终端",
+    "newTab": "新建标签",
+    "connect": "连接",
+    "disconnect": "断开",
+    "clear": "清屏",
+    "search": "搜索",
+    "commandPalette": "命令面板",
+    "empty": "暂无活跃终端",
+    "noActive": "没有活跃的终端会话",
+    "hints": {
+      "tab": "补全",
+      "history": "历史",
+      "accept": "接受提示"
+    }
+  },
+  "sftp": {
+    "title": "文件管理",
+    "upload": "上传",
+    "download": "下载"
+  },
+  "settings": {
+    "title": "设置",
+    "appearance": "外观",
+    "theme": "主题",
+    "language": "语言",
+    "terminal": "终端",
+    "fontFamily": "字体",
+    "fontSize": "字号",
+    "cursorBlink": "光标闪烁",
+    "scrollback": "回滚行数",
+    "ssh": "SSH",
+    "security": "安全",
+    "encryption": "加密"
+  }
+}

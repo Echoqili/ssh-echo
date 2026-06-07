@@ -1,0 +1,418 @@
+import { useEffect, useRef, useState } from "react";
+import { useParams, useNavigate, Link } from "react-router-dom";
+import {
+  ArrowLeft,
+  X,
+  Plus,
+  Terminal as TerminalIcon,
+  Search,
+  Wifi,
+  WifiOff,
+  History as HistoryIcon,
+  Sparkles,
+} from "lucide-react";
+import { Terminal } from "@/components/Terminal/Terminal";
+import { useSessionStore } from "@/stores/sessionStore";
+import { useCommandStore } from "@/stores/commandStore";
+import { sshApi } from "@/lib/tauri";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { toast } from "sonner";
+import { cn } from "@/lib/utils";
+
+/**
+ * 终端页面
+ *
+ * 设计目标（与竞品对比优化）：
+ * - vs electerm：启动更快（无 Electron 启动开销）
+ * - vs PuTTY：现代 UI + 多标签 + 命令历史
+ * - vs Xshell：开源免费 + 跨平台 + 内联历史提示
+ *
+ * 关键特性：
+ * - 多标签管理
+ * - 内联 ghost-text 历史提示（fish-style）
+ * - 智能命令面板（Tab 触发）
+ * - 命令历史持久化（加密）
+ */
+export function TerminalPage() {
+  const { sessionId } = useParams<{ sessionId?: string }>();
+  const navigate = useNavigate();
+  const { sessions, removeSession, updateStatus } = useSessionStore();
+  const { addToHistory, searchHistory } = useCommandStore();
+
+  // 多标签状态 - 每个标签是一个 sessionId
+  const [tabs, setTabs] = useState<string[]>([]);
+  const [activeTab, setActiveTab] = useState<string | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [paletteQuery, setPaletteQuery] = useState("");
+
+  // 用于关闭 session 的 listener 清理
+  const unlistenRefs = useRef<Map<string, UnlistenFn>>(new Map());
+  const termRefs = useRef<Map<string, (data: string) => void>>(new Map());
+
+  // 初始化 - 如果 URL 带 sessionId 则加入标签
+  useEffect(() => {
+    if (sessionId && !tabs.includes(sessionId)) {
+      setTabs((prev) => [...prev, sessionId]);
+      setActiveTab(sessionId);
+    } else if (sessionId && tabs.includes(sessionId)) {
+      setActiveTab(sessionId);
+    }
+  }, [sessionId]);
+
+  // 注册 SSH 输出事件监听
+  useEffect(() => {
+    tabs.forEach((id) => {
+      if (unlistenRefs.current.has(id)) return;
+      listen<{ sessionId: string; data: string }>(
+        "ssh://output",
+        (event) => {
+          if (event.payload.sessionId === id) {
+            const writer = termRefs.current.get(id);
+            writer?.(event.payload.data);
+          }
+        }
+      ).then((un) => unlistenRefs.current.set(id, un));
+
+      listen<{ sessionId: string; code: number }>(
+        "ssh://closed",
+        (event) => {
+          if (event.payload.sessionId === id) {
+            updateStatus(id, "disconnected");
+            toast.info(`连接已断开 (code: ${event.payload.code})`);
+          }
+        }
+      ).then((un) => {
+        const existing = unlistenRefs.current.get(id);
+        if (existing) existing();
+        unlistenRefs.current.set(id, un);
+      });
+    });
+
+    return () => {
+      unlistenRefs.current.forEach((un) => un());
+      unlistenRefs.current.clear();
+    };
+  }, [tabs]);
+
+  const closeTab = async (id: string, e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    try {
+      await sshApi.disconnect(id);
+    } catch {}
+    removeSession(id);
+    setTabs((prev) => prev.filter((t) => t !== id));
+    if (activeTab === id) {
+      const remaining = tabs.filter((t) => t !== id);
+      if (remaining.length > 0) {
+        setActiveTab(remaining[remaining.length - 1]);
+        navigate(`/terminal/${remaining[remaining.length - 1]}`);
+      } else {
+        setActiveTab(null);
+        navigate("/terminal");
+      }
+    }
+  };
+
+  const newTab = () => navigate("/");
+
+  const handleCommand = async (cmd: string) => {
+    if (!activeTab) return;
+    addToHistory(cmd);
+
+    // 计算建议（用于内联提示）
+    const suggestions = searchHistory(cmd);
+    // TODO: 真实实现应该将命令通过 SSH 通道发送
+    // const writer = (data: string) => termRefs.current.get(activeTab)?.(data);
+    // await sshApi.execute(activeTab, cmd, writer);
+
+    // 本地回显模拟（待真实 SSH 通道实现）
+    const term = termRefs.current.get(activeTab);
+    term?.(`\r\n[SSH ECHO] 命令已记录: ${cmd}\r\n`);
+    if (suggestions[0] && suggestions[0].text !== cmd) {
+      term?.(`[提示] 你可能想用: ${suggestions[0].text}\r\n`);
+    }
+    term?.(`\r\n\x1b[1;32m${activeTab.slice(0, 8)}\x1b[0m$ `);
+  };
+
+  const activeSession = sessions.find((s) => s.id === activeTab);
+
+  return (
+    <div className="flex h-full flex-col bg-background">
+      {/* Tabs */}
+      <div className="flex shrink-0 items-center border-b bg-card/50">
+        <button
+          onClick={() => navigate("/")}
+          className="flex h-9 w-9 items-center justify-center text-muted-foreground transition-colors hover:bg-accent"
+          title="返回首页"
+        >
+          <ArrowLeft className="h-4 w-4" />
+        </button>
+        <div className="flex flex-1 items-center overflow-x-auto">
+          {tabs.length === 0 ? (
+            <div className="flex h-9 items-center px-3 text-xs text-muted-foreground">
+              <TerminalIcon className="mr-1.5 h-3.5 w-3.5" />
+              暂无活跃终端
+            </div>
+          ) : (
+            tabs.map((id) => {
+              const s = sessions.find((x) => x.id === id);
+              const isActive = id === activeTab;
+              return (
+                <div
+                  key={id}
+                  onClick={() => {
+                    setActiveTab(id);
+                    navigate(`/terminal/${id}`);
+                  }}
+                  className={cn(
+                    "group flex h-9 cursor-pointer items-center gap-2 border-r px-3 text-xs transition-colors",
+                    isActive
+                      ? "border-b-2 border-b-primary bg-background"
+                      : "text-muted-foreground hover:bg-accent/50"
+                  )}
+                >
+                  {s?.status === "connected" ? (
+                    <Wifi className="h-3 w-3 text-green-500" />
+                  ) : (
+                    <WifiOff className="h-3 w-3 text-muted-foreground" />
+                  )}
+                  <span className="max-w-[160px] truncate font-medium">
+                    {s?.name ?? id.slice(0, 8)}
+                  </span>
+                  <button
+                    onClick={(e) => closeTab(id, e)}
+                    className="ml-1 rounded p-0.5 opacity-0 transition-opacity hover:bg-destructive/20 group-hover:opacity-100"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+              );
+            })
+          )}
+        </div>
+        <div className="flex items-center gap-1 px-2">
+          <button
+            onClick={() => setSearchOpen((v) => !v)}
+            className="flex h-7 w-7 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent"
+            title="搜索 (Ctrl+Shift+F)"
+          >
+            <Search className="h-3.5 w-3.5" />
+          </button>
+          <button
+            onClick={() => setPaletteOpen((v) => !v)}
+            className="flex h-7 w-7 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent"
+            title="命令面板 (Ctrl+K)"
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+          </button>
+          <button
+            onClick={newTab}
+            className="flex h-7 w-7 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent"
+            title="新建连接"
+          >
+            <Plus className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+
+      {/* Search bar */}
+      {searchOpen && activeTab && (
+        <SearchBar
+          onClose={() => setSearchOpen(false)}
+          termRef={termRefs.current.get(activeTab)}
+        />
+      )}
+
+      {/* Main */}
+      <div className="relative flex-1 overflow-hidden">
+        {tabs.length === 0 || !activeTab ? (
+          <EmptyTerminal onNew={newTab} />
+        ) : (
+          tabs.map((id) => (
+            <div
+              key={id}
+              className={cn(
+                "absolute inset-0",
+                id === activeTab ? "visible" : "invisible"
+              )}
+            >
+              <Terminal
+                sessionId={id}
+                onCommand={id === activeTab ? handleCommand : undefined}
+                writeOutput={(writer) => {
+                  termRefs.current.set(id, writer);
+                  return () => termRefs.current.delete(id);
+                }}
+              />
+            </div>
+          ))
+        )}
+
+        {/* Command Palette */}
+        {paletteOpen && (
+          <CommandPalette
+            query={paletteQuery}
+            onQueryChange={setPaletteQuery}
+            onClose={() => {
+              setPaletteOpen(false);
+              setPaletteQuery("");
+            }}
+            onSelect={(text) => {
+              setPaletteOpen(false);
+              setPaletteQuery("");
+              // TODO: 写入终端
+              const writer = termRefs.current.get(activeTab ?? "");
+              writer?.(text);
+            }}
+          />
+        )}
+      </div>
+
+      {/* Footer status */}
+      {activeSession && (
+        <div className="flex h-6 shrink-0 items-center justify-between border-t bg-card/50 px-3 text-[10px] text-muted-foreground">
+          <div className="flex items-center gap-3">
+            <span className="flex items-center gap-1">
+              <span
+                className={cn(
+                  "h-1.5 w-1.5 rounded-full",
+                  activeSession.status === "connected"
+                    ? "bg-green-500"
+                    : "bg-muted-foreground"
+                )}
+              />
+              {activeSession.status}
+            </span>
+            <span>
+              {activeSession.username}@{activeSession.host}:{activeSession.port}
+            </span>
+          </div>
+          <div className="flex items-center gap-3">
+            <span>UTF-8</span>
+            <span>100×24</span>
+            <span>SSH-2</span>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function EmptyTerminal({ onNew: _onNew }: { onNew: () => void }) {
+  return (
+    <div className="flex h-full flex-col items-center justify-center gap-3 text-muted-foreground">
+      <TerminalIcon className="h-12 w-12 opacity-30" />
+      <p className="text-sm">没有活跃的终端会话</p>
+      <Link
+        to="/"
+        className="inline-flex h-8 items-center rounded-md border px-3 text-xs transition-colors hover:bg-accent"
+      >
+        <Plus className="mr-1 h-3 w-3" /> 新建连接
+      </Link>
+    </div>
+  );
+}
+
+function SearchBar({
+  onClose,
+  termRef: _termRef,
+}: {
+  onClose: () => void;
+  termRef?: (data: string) => void;
+}) {
+  const [query, setQuery] = useState("");
+  return (
+    <div className="flex h-9 shrink-0 items-center gap-2 border-b bg-card/80 px-3">
+      <Search className="h-3.5 w-3.5 text-muted-foreground" />
+      <input
+        autoFocus
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") onClose();
+        }}
+        placeholder="搜索终端内容..."
+        className="flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+      />
+      <button
+        onClick={onClose}
+        className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:bg-accent"
+      >
+        <X className="h-3 w-3" />
+      </button>
+    </div>
+  );
+}
+
+function CommandPalette({
+  query,
+  onQueryChange,
+  onClose,
+  onSelect,
+}: {
+  query: string;
+  onQueryChange: (q: string) => void;
+  onClose: () => void;
+  onSelect: (text: string) => void;
+}) {
+  const { searchHistory } = useCommandStore();
+  const results = searchHistory(query, 10);
+  const [sel, setSel] = useState(0);
+
+  return (
+    <div
+      className="absolute inset-x-0 top-12 z-50 mx-auto max-w-2xl px-4"
+      onKeyDown={(e) => {
+        if (e.key === "ArrowDown") setSel((i) => Math.min(i + 1, results.length - 1));
+        else if (e.key === "ArrowUp") setSel((i) => Math.max(i - 1, 0));
+        else if (e.key === "Enter" && results[sel]) onSelect(results[sel].text);
+        else if (e.key === "Escape") onClose();
+      }}
+    >
+      <div className="overflow-hidden rounded-lg border bg-card shadow-2xl">
+        <div className="flex items-center gap-2 border-b px-3 py-2">
+          <Sparkles className="h-4 w-4 text-primary" />
+          <input
+            autoFocus
+            value={query}
+            onChange={(e) => {
+              onQueryChange(e.target.value);
+              setSel(0);
+            }}
+            placeholder="输入命令关键词..."
+            className="flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+          />
+        </div>
+        <div className="max-h-72 overflow-y-auto">
+          {results.length === 0 ? (
+            <div className="p-4 text-center text-sm text-muted-foreground">
+              无匹配历史
+            </div>
+          ) : (
+            results.map((r, i) => (
+              <button
+                key={i}
+                onClick={() => onSelect(r.text)}
+                className={cn(
+                  "flex w-full items-center gap-2 px-3 py-2 text-left font-mono text-sm transition-colors",
+                  i === sel
+                    ? "bg-accent text-accent-foreground"
+                    : "hover:bg-accent/50"
+                )}
+              >
+                <HistoryIcon className="h-3 w-3 text-muted-foreground" />
+                <span className="flex-1 truncate">{r.text}</span>
+                {r.frequency && r.frequency > 1 && (
+                  <span className="rounded bg-muted px-1.5 py-0.5 text-[10px]">
+                    ×{r.frequency}
+                  </span>
+                )}
+              </button>
+            ))
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

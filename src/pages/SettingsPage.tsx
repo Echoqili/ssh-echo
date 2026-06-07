@@ -1,0 +1,162 @@
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+import { Link } from "react-router-dom";
+import { ArrowLeft, Sun, Moon, Monitor, Languages, Terminal, Shield } from "lucide-react";
+import { useThemeStore, type Theme } from "@/stores/themeStore";
+import { cn } from "@/lib/utils";
+
+/**
+ * 设置页 - 极简分栏
+ *
+ * 设计：分栏式（导航 + 内容），类似 macOS 系统设置
+ */
+export function SettingsPage() {
+  const { t, i18n } = useTranslation();
+  const { theme, setTheme } = useThemeStore();
+  const [section, setSection] = useState<"appearance" | "terminal" | "security">(
+    "appearance"
+  );
+
+  const sections = [
+    { id: "appearance" as const, icon: Sun, label: t("settings.appearance") },
+    { id: "terminal" as const, icon: Terminal, label: t("settings.terminal") },
+    { id: "security" as const, icon: Shield, label: t("settings.security") },
+  ];
+
+  return (
+    <div className="flex h-full">
+      {/* Sidebar */}
+      <div className="w-56 shrink-0 overflow-y-auto border-r bg-card/30 p-2">
+        <Link
+          to="/"
+          className="mb-2 flex h-8 items-center gap-2 rounded px-2 text-sm text-muted-foreground hover:bg-accent"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" />
+          返回
+        </Link>
+        {sections.map((s) => (
+          <button
+            key={s.id}
+            onClick={() => setSection(s.id)}
+            className={cn(
+              "flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm transition-colors",
+              section === s.id ? "bg-accent" : "hover:bg-accent/50"
+            )}
+          >
+            <s.icon className="h-3.5 w-3.5" />
+            {s.label}
+          </button>
+        ))}
+      </div>
+
+      {/* Content */}
+      <div className="flex-1 overflow-y-auto p-6">
+        <div className="mx-auto max-w-2xl space-y-6">
+          {section === "appearance" && (
+            <>
+              <Section title={t("settings.theme")}>
+                <div className="grid grid-cols-3 gap-2">
+                  {(
+                    [
+                      { v: "light" as Theme, icon: Sun, label: "浅色" },
+                      { v: "dark" as Theme, icon: Moon, label: "深色" },
+                      { v: "auto" as Theme, icon: Monitor, label: "跟随系统" },
+                    ]
+                  ).map((opt) => (
+                    <button
+                      key={opt.v}
+                      onClick={() => setTheme(opt.v)}
+                      className={cn(
+                        "flex flex-col items-center gap-2 rounded-md border p-4 transition-colors",
+                        theme === opt.v
+                          ? "border-primary bg-primary/5"
+                          : "hover:bg-accent"
+                      )}
+                    >
+                      <opt.icon className="h-5 w-5" />
+                      <span className="text-xs">{opt.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </Section>
+
+              <Section title={t("settings.language")}>
+                <div className="flex items-center gap-2">
+                  <Languages className="h-4 w-4 text-muted-foreground" />
+                  <select
+                    value={i18n.language}
+                    onChange={(e) => i18n.changeLanguage(e.target.value)}
+                    className="flex h-9 rounded-md border border-input bg-background px-3 text-sm outline-none focus:border-primary"
+                  >
+                    <option value="zh-CN">简体中文</option>
+                    <option value="en-US">English</option>
+                  </select>
+                </div>
+              </Section>
+            </>
+          )}
+
+          {section === "terminal" && (
+            <>
+              <Section title={t("settings.fontFamily")}>
+                <input
+                  type="text"
+                  defaultValue="JetBrains Mono, Cascadia Code, monospace"
+                  className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus:border-primary"
+                />
+              </Section>
+              <Section title={t("settings.fontSize")}>
+                <input
+                  type="number"
+                  defaultValue={14}
+                  min={10}
+                  max={24}
+                  className="flex h-9 w-32 rounded-md border border-input bg-background px-3 text-sm outline-none focus:border-primary"
+                />
+              </Section>
+              <Section title={t("settings.scrollback")}>
+                <input
+                  type="number"
+                  defaultValue={10000}
+                  min={1000}
+                  step={1000}
+                  className="flex h-9 w-32 rounded-md border border-input bg-background px-3 text-sm outline-none focus:border-primary"
+                />
+              </Section>
+            </>
+          )}
+
+          {section === "security" && (
+            <Section title="加密">
+              <div className="space-y-2 text-sm">
+                <Row label="密码加密" value="AES-256-GCM" />
+                <Row label="密钥派生" value="Argon2id" />
+                <Row label="本地存储" value="~/.local/share/sshlicco/" />
+                <Row label="系统密钥库" value="已启用" success />
+                <Row label="遥测" value="零" success />
+              </div>
+            </Section>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Section({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <div className="rounded-lg border bg-card p-4">
+      <h3 className="mb-3 text-sm font-medium">{title}</h3>
+      {children}
+    </div>
+  );
+}
+
+function Row({ label, value, success }: { label: string; value: string; success?: boolean }) {
+  return (
+    <div className="flex items-center justify-between border-b border-border/50 py-1.5 last:border-0">
+      <span className="text-muted-foreground">{label}</span>
+      <span className={cn("font-mono", success && "text-green-600")}>{value}</span>
+    </div>
+  );
+}
