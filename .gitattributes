@@ -1,0 +1,12 @@
+# Line ending policy
+# Force LF for shell scripts and Rust sources (cross-platform build)
+# Let CRLF for Windows-native scripts (PowerShell, batch)
+*.sh       eol=lf
+*.bash     eol=lf
+*.rs       eol=lf
+*.ps1      eol=crlf
+*.bat      eol=crlf
+*.cmd      eol=crlf
+
+# Defaults for text files (most files in this project)
+*          text=auto eol=lf

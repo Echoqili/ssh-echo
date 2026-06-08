@@ -59,11 +59,13 @@ if ($action -eq "logs") {
 }
 
 # === Sub-command: reset ===
+# 注意：MySQL 8 默认 caching_sha2_password，docker exec 里走 unix socket 时
+# 会拒签密码。统一走 TCP + MYSQL_PWD 环境变量，避免交互。
 if ($action -eq "reset") {
   if (Container-Running) {
     Write-Step "Resetting data ..."
     $sqlPath = Join-Path $PSScriptRoot "seed.sql"
-    Get-Content $sqlPath -Raw | docker exec -i $CONTAINER_NAME mysql -uroot -p$MYSQL_ROOT_PWD
+    Get-Content $sqlPath -Raw | docker exec -i -e MYSQL_PWD=$MYSQL_ROOT_PWD $CONTAINER_NAME mysql -uroot --protocol=tcp -h 127.0.0.1
     if ($LASTEXITCODE -eq 0) {
       Write-Ok "Data reset"
     } else {
@@ -101,7 +103,7 @@ if (Container-Exists) {
 Write-Step "Waiting for MySQL to be ready ..."
 $ready = $false
 for ($i = 0; $i -lt 30; $i++) {
-  $out = docker exec $CONTAINER_NAME mysqladmin ping -uroot -p$MYSQL_ROOT_PWD 2>&1
+  $out = docker exec -e MYSQL_PWD=$MYSQL_ROOT_PWD $CONTAINER_NAME mysqladmin ping -uroot --protocol=tcp -h 127.0.0.1 2>&1
   if ($LASTEXITCODE -eq 0) { $ready = $true; break }
   Write-Host "." -NoNewline
   Start-Sleep -Seconds 1
@@ -122,7 +124,7 @@ if (-not (Test-Path $sqlPath)) {
   Write-Err "seed.sql not found: $sqlPath"
   exit 1
 }
-Get-Content $sqlPath -Raw | docker exec -i $CONTAINER_NAME mysql -uroot -p$MYSQL_ROOT_PWD 2>&1 | Out-Null
+Get-Content $sqlPath -Raw | docker exec -i -e MYSQL_PWD=$MYSQL_ROOT_PWD $CONTAINER_NAME mysql -uroot --protocol=tcp -h 127.0.0.1 2>&1 | Out-Null
 if ($LASTEXITCODE -eq 0) {
   Write-Ok "Data seeded"
 } else {

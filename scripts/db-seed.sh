@@ -57,7 +57,10 @@ case "${1:-up}" in
     if container_running; then
       step "重置数据 ..."
       sql_path="$(dirname "$0")/seed.sql"
-      docker exec -i "${CONTAINER_NAME}" mysql -uroot -p"${MYSQL_ROOT_PWD}" < "${sql_path}" >/dev/null
+      # MySQL 8 caching_sha2_password 必须走 TCP + 环境变量传密码，
+      # 否则 docker exec 走 unix socket 时会拒签。
+      docker exec -i -e MYSQL_PWD="${MYSQL_ROOT_PWD}" "${CONTAINER_NAME}" \
+        mysql -uroot --protocol=tcp -h 127.0.0.1 < "${sql_path}" >/dev/null
       ok "数据已重置"
     else
       err "容器未运行，请先执行: npm run db:seed"
@@ -91,7 +94,9 @@ fi
 step "等待 MySQL 就绪 ..."
 ready=false
 for i in $(seq 1 30); do
-  if docker exec "${CONTAINER_NAME}" mysqladmin ping -uroot -p"${MYSQL_ROOT_PWD}" >/dev/null 2>&1; then
+  # 走 TCP + MYSQL_PWD，避免 MySQL 8 caching_sha2_password 拒签
+  if docker exec -e MYSQL_PWD="${MYSQL_ROOT_PWD}" "${CONTAINER_NAME}" \
+       mysqladmin ping -uroot --protocol=tcp -h 127.0.0.1 >/dev/null 2>&1; then
     ready=true
     break
   fi
@@ -114,7 +119,8 @@ if [ ! -f "${sql_path}" ]; then
   err "未找到 seed.sql: ${sql_path}"
   exit 1
 fi
-docker exec -i "${CONTAINER_NAME}" mysql -uroot -p"${MYSQL_ROOT_PWD}" < "${sql_path}" >/dev/null
+docker exec -i -e MYSQL_PWD="${MYSQL_ROOT_PWD}" "${CONTAINER_NAME}" \
+  mysql -uroot --protocol=tcp -h 127.0.0.1 < "${sql_path}" >/dev/null
 ok "数据已灌入"
 
 echo ""
@@ -131,5 +137,7 @@ echo "   数据库: ${MYSQL_DB}"
 echo ""
 echo " 后续操作："
 echo "   npm run db:reset   重置数据"
+echo "   npm run db:stop    停止容器"
+echo "   npm run db:logs    查看日志"
 echo "   npm run db:stop    停止容器"
 echo "   npm run db:logs    查看日志"

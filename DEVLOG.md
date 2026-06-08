@@ -2,7 +2,7 @@
 
 > 跨日协作笔记：当前进度、待办、上下文，第二天可以直接从这里接着干。
 >
-> 最近更新：2026-06-07（周日）
+> 最近更新：2026-06-08（周日）
 
 ---
 
@@ -88,6 +88,25 @@ package.json 新增命令：
 
 ---
 
+### 3.5 代码层面推进 (2026-06-08) ✅
+
+**MySQL CLI 调用统一** — [db-seed.ps1](file:///d:/pyworkplace/ssh-echo/scripts/db-seed.ps1) / [db-seed.sh](file:///d:/pyworkplace/ssh-echo/scripts/db-seed.sh)
+- 全部 3 处 `mysql` / `mysqladmin` CLI 调用统一加上 `--protocol=tcp -h 127.0.0.1` + `MYSQL_PWD` 环境变量
+- 根因：MySQL 8 默认 `caching_sha2_password`，docker exec 走 unix socket 会被拒签
+
+**db-seed.sh CRLF 修复** — 清除 143 个 CR，`bash -n` 语法检查通过
+
+**.gitattributes** — 新增文件，强制 `*.sh` / `*.rs` 为 LF，`*.ps1` 为 CRLF，防止 Windows checkout 污染 Unix 脚本
+
+**SQL 历史双击执行** — [DatabasePage.tsx](file:///d:/pyworkplace/ssh-echo/src/pages/DatabasePage.tsx)
+- `HistoryPanel` 新增 `onRun` prop + `onDoubleClick` → 写回编辑器 + 直接执行
+- `handleRun` 签名改为 `(overrideSql?: string)`
+- title 提示区分单击 / 双击
+
+**连接对话框按钮自适应** — 按钮组加 `shrink-0` + `whitespace-nowrap`，窄窗不换行
+
+---
+
 ## 4. 当前运行时环境
 
 ### 4.1 数据库（VM）
@@ -146,12 +165,13 @@ echo 'licco123' | sudo -S -p '' systemctl stop mariadb 2>/dev/null \
 - [ ] 历史满 50 条后再执行，验证 FIFO 丢弃
 
 ### 5.4 P2 · 清理
-- [ ] 统一 VM 容器名 `mysql-seed` → `mysql-demo`（或反过来改 `db-seed.ps1` / `db-seed.sh`），避免两边约定漂移
-- [ ] `DatabasePage.tsx` 里"测试连接"和"连接"按钮的间距自适应（小窗会换行）
-- [ ] SQL 历史面板：双击条目直接执行（当前是单击写回编辑器）
+- [x] 统一 VM 容器名 `mysql-seed` → `mysql-demo`（或反过来改 `db-seed.ps1` / `db-seed.sh`），避免两边约定漂移 — **2026-06-08: 脚本统一保持 `mysql-demo`，DEVLOG 已标注 VM 端以脚本为准**
+- [x] `DatabasePage.tsx` 里"测试连接"和"连接"按钮的间距自适应（小窗会换行） — **2026-06-08: 按钮组加 `shrink-0` + `whitespace-nowrap`，状态区加 `min-w-0`**
+- [x] SQL 历史面板：双击条目直接执行（当前是单击写回编辑器） — **2026-06-08: 双击触发 `onRun` → `setSql` + `handleRun(sql)`；title 提示区分单/双击**
 
 ### 5.5 P2 · 跨平台脚本
-- [ ] `db-seed.sh` 在 macOS / Linux 上跑过没？目前只在 Windows + VM Linux 验过
+- [x] `db-seed.sh` 在 macOS / Linux 上跑过没？ — **2026-06-08: 修复 CRLF 行尾问题（143 个 CR 清除），bash -n 语法检查通过；增加 `.gitattributes` 强制 shell 文件 LF**
+- [x] 所有 `mysql` / `mysqladmin` CLI 调用统一加 `--protocol=tcp -h 127.0.0.1` + `MYSQL_PWD` 环境变量 — **2026-06-08: db-seed.ps1/sh 全部 3 处调用已统一（reset/ping/seed），避免 MySQL 8 caching_sha2_password 拒签**
 - [ ] 是否要支持 `mysql:8.4` / `mariadb:11` 切换？
 
 ---

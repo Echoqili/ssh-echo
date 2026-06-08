@@ -193,13 +193,14 @@ export function DatabasePage() {
     toggleTable(db, table);
   };
 
-  /** 执行 SQL */
-  const handleRun = async () => {
-    if (!activeId || !sql.trim()) return;
+  /** 执行 SQL（可接受覆盖 SQL，用于历史面板双击直接执行） */
+  const handleRun = async (overrideSql?: string) => {
+    const targetSql = (overrideSql ?? sql).trim();
+    if (!activeId || !targetSql) return;
     setRunning(true);
     setResultError(null);
     try {
-      const r = await dbApi.execute(activeId, sql);
+      const r = await dbApi.execute(activeId, targetSql);
       setResult(r);
       if (!r.isQuery) {
         toast.success(`已影响 ${r.affectedRows} 行 · ${formatDuration(r.executionTimeMs)}`);
@@ -443,7 +444,7 @@ export function DatabasePage() {
                 Ctrl/Cmd+Enter 执行
               </span>
               <button
-                onClick={handleRun}
+                onClick={() => handleRun()}
                 disabled={!activeId || running}
                 className="ml-auto flex h-6 items-center gap-1 rounded bg-primary px-2 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-40"
               >
@@ -532,6 +533,10 @@ export function DatabasePage() {
           <HistoryPanel
             entries={history}
             onPick={(e) => setSql(e.sql)}
+            onRun={(e) => {
+              setSql(e.sql);
+              handleRun(e.sql);
+            }}
             onClear={async () => {
               await dbApi.historyClear();
               reloadHistory(activeId ?? undefined);
@@ -833,9 +838,9 @@ function ConnectionDialog({
 
         <div className="mt-5 flex items-center justify-between gap-2">
           {/* 测试状态内联展示 */}
-          <div className="min-h-6 flex-1 text-xs">
+          <div className="min-h-6 min-w-0 flex-1 text-xs">
             {testStatus.kind === "success" && (
-              <span className="inline-flex items-center gap-1 text-green-600">
+              <span className="inline-flex items-center gap-1 whitespace-nowrap text-green-600">
                 <CheckCircle2 className="h-3.5 w-3.5" />
                 连接成功 · {testStatus.ms}ms
               </span>
@@ -851,17 +856,17 @@ function ConnectionDialog({
             )}
           </div>
 
-          <div className="flex gap-2">
+          <div className="flex shrink-0 gap-2">
             <button
               onClick={onClose}
-              className="inline-flex h-9 items-center rounded-md border px-4 text-sm transition-colors hover:bg-accent"
+              className="inline-flex h-9 items-center whitespace-nowrap rounded-md border px-4 text-sm transition-colors hover:bg-accent"
             >
               取消
             </button>
             <button
               onClick={handleTest}
               disabled={testing || connecting}
-              className="inline-flex h-9 items-center gap-1 rounded-md border bg-background px-4 text-sm transition-colors hover:bg-accent disabled:opacity-50"
+              className="inline-flex h-9 items-center gap-1 whitespace-nowrap rounded-md border bg-background px-4 text-sm transition-colors hover:bg-accent disabled:opacity-50"
             >
               {testing ? (
                 <Loader2 className="h-3 w-3 animate-spin" />
@@ -873,7 +878,7 @@ function ConnectionDialog({
             <button
               onClick={handleConnect}
               disabled={connecting}
-              className="inline-flex h-9 items-center gap-1 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
+              className="inline-flex h-9 items-center gap-1 whitespace-nowrap rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
             >
               {connecting && <Loader2 className="h-3 w-3 animate-spin" />}
               连接
@@ -890,10 +895,12 @@ function ConnectionDialog({
 function HistoryPanel({
   entries,
   onPick,
+  onRun,
   onClear,
 }: {
   entries: SqlHistoryEntry[];
   onPick: (e: SqlHistoryEntry) => void;
+  onRun: (e: SqlHistoryEntry) => void;
   onClear: () => void;
 }) {
   return (
@@ -922,8 +929,9 @@ function HistoryPanel({
               <li
                 key={e.id}
                 onClick={() => onPick(e)}
+                onDoubleClick={() => onRun(e)}
                 className="cursor-pointer px-3 py-2 transition-colors hover:bg-accent/50"
-                title={e.sql}
+                title={`单击写回编辑器 · 双击直接执行\n${e.sql}`}
               >
                 <div className="flex items-center gap-1.5 text-xs">
                   {e.success ? (
