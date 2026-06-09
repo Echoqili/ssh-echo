@@ -1,0 +1,9 @@
+name: v0-3-sftp
+created: 2026-06-08
+status: archived
+archived: 2026-06-09
+owner: echoqili
+touched_capabilities:
+  - sftp-file-transfer
+  - ui-product
+summary: v0.3 SFTP 真实接入 - 后端 6 个命令 + 前端重写 SftpPage

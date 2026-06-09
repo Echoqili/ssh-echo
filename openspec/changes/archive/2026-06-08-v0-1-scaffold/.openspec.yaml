@@ -1,0 +1,9 @@
+name: v0-1-scaffold
+created: 2026-06-08
+status: archived
+archived: 2026-06-09
+owner: echoqili
+touched_capabilities:
+  - ui-product
+  - persistence
+summary: v0.1 脚手架 - Tauri + React + TS + Vite + Tailwind + i18n 初始化

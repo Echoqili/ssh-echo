@@ -1,0 +1,9 @@
+name: v0-4-mysql-tunnel
+created: 2026-06-08
+status: archived
+archived: 2026-06-09
+owner: echoqili
+touched_capabilities:
+  - database-management
+  - ssh-connection
+summary: v0.4 MySQL + SSH 隧道 - sqlx 接入 + 历史记录 + 表/列浏览
