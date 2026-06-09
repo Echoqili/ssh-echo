@@ -440,3 +440,86 @@ openspec/
 - 文档：截图/GIF 录制
 - 设置页：telemetry 开关 UI
 - HomePage 加载态用 Skeleton
+
+---
+
+## 13. 每日站会 (Daily Standup)
+
+### 13.1 📅 今日 2026-06-09 — v0.6 收尾
+
+**今日完成（按 OpenSpec 5 阶段完整走完 v0.6）：**
+
+| # | 阶段 | 产出 |
+|---|------|------|
+| 1 | v0.5 active change 5 章节 39 任务 | 全部 `[x]`，归档到 [archive/2026-06-09-v0-5-core-experience/](file:///d:/pyworkplace/ssh-echo/openspec/changes/archive/2026-06-09-v0-5-core-experience/) |
+| 2 | OpenSpec 引入 | [9 能力域规范](file:///d:/pyworkplace/ssh-echo/openspec/specs/) + 4 归档变更 |
+| 3 | v0.6 production-grade | [9 章节全 `[x]`](file:///d:/pyworkplace/ssh-echo/openspec/changes/archive/2026-06-09-v0-6-production-grade/tasks.md) |
+| 4 | ErrorBoundary | [ErrorBoundary.tsx](file:///d:/pyworkplace/ssh-echo/src/components/ErrorBoundary/ErrorBoundary.tsx) |
+| 5 | Skeleton | [Skeleton.tsx](file:///d:/pyworkplace/ssh-echo/src/components/Skeleton/Skeleton.tsx) |
+| 6 | a11y | Sidebar/SessionCard/Trash/History 全 aria-label + focus-ring |
+| 7 | Telemetry | [telemetry.ts](file:///d:/pyworkplace/ssh-echo/src/lib/telemetry.ts) + [logger.ts](file:///d:/pyworkplace/ssh-echo/src/lib/logger.ts) |
+| 8 | 单元测试 | **29/29 通过**（utils 14 + savedQuery 7 + telemetry 5 + ErrorBoundary 3） |
+| 9 | CI | [.github/workflows/ci.yml](file:///d:/pyworkplace/ssh-echo/.github/workflows/ci.yml) (windows-latest) |
+| 10 | 公开文档 | [README.md](file:///d:/pyworkplace/ssh-echo/README.md) + [CHANGELOG.md](file:///d:/pyworkplace/ssh-echo/CHANGELOG.md) |
+
+**今日验证**：`type-check ✅` · `lint ✅` · `test:unit 29/29 ✅` · `push 3 commits ✅`
+
+**今日小修**：ErrorBoundary.test.tsx 顶部 import 顺序（`JSX` 从 `react` 单独 type-only import）→ 单元测试通过
+
+---
+
+### 13.2 🌅 明日 2026-06-10 — v0.7 启动计划
+
+**主题**：**端到端联调 + 可观测性补全**
+
+#### P0 — 必须完成
+
+| # | 任务 | 预估起点 |
+|---|------|----------|
+| 1 | **Windows 本地 `pnpm tauri:dev` 启动** | 装 Rust toolchain + WebView2 |
+| 2 | **远程 VM（192.168.58.130 / licco / licco123）端到端联调** | SSH 终端 → 命令执行 → SFTP 浏览/下载 → DB 连接 → SQL 执行 → Docker 列表 |
+| 3 | **历史 FIFO 验证** | 50+ 条 SQL 后确认自动裁剪 |
+| 4 | **SSH 隧道联调** | DB 通过 SSH 隧道访问 |
+
+#### P1 — 价值显著
+
+| # | 任务 | 理由 |
+|---|------|------|
+| 5 | **设置页 telemetry 开关 UI** | 暴露 [setEnabled](file:///d:/pyworkplace/ssh-echo/src/lib/telemetry.ts) 给用户 |
+| 6 | **HomePage 加载态用 Skeleton** | 利用 [Skeleton.tsx](file:///d:/pyworkplace/ssh-echo/src/components/Skeleton/Skeleton.tsx) 卡 variant |
+| 7 | **Sentry 适配器实现** | 写 [SentryReporter](file:///d:/pyworkplace/ssh-echo/src/lib/telemetry.ts) 类，settings 配 DSN |
+| 8 | **错误捕获 rate-limit** | telemetry.reportError 同 err 1 分钟内仅上报 1 次 |
+
+#### P2 — 锦上添花
+
+| # | 任务 |
+|---|------|
+| 9 | 启动画面 / Splash（启动时显示 logo + 进度） |
+| 10 | 截图录制 3 张（首页 / 终端 / 数据库页）放 `docs/screenshots/` |
+| 11 | Playwright E2E 跑 1 个 happy path（连接 → 终端输入 → 退出） |
+| 12 | 启动时间监控埋点优化（用 `performance.mark`） |
+
+**明日收尾目标**：v0.7 change 开工 → proposal + design + 3 个 spec delta，**至少 P0 全部 [x]**
+
+#### 风险 / 阻塞
+
+- ⚠️ **VM 可用性**：若 192.168.58.130 不可达则联调延后（需先 §6.1 docker 启动 MySQL）
+- ⚠️ **Rust 工具链**：首次安装较慢（5-10 min）
+- ⚠️ **WebView2**：Windows 10 1803 之前需手动装
+
+---
+
+### 13.3 📊 项目当前指标
+
+| 指标 | 数值 |
+|------|------|
+| OpenSpec 能力域 | 9 个稳定规范 |
+| OpenSpec 归档变更 | 4 个（v0.1 / v0.3 / v0.4 / v0.5 / v0.6） |
+| 单元测试 | 29 tests / 4 suites / 0.5s |
+| 代码行数 | ~6,000 (TS) + ~3,500 (Rust) |
+| Devlog 章节 | 13 大节 |
+| 已知 TODO | P0 联调 / P1 适配 / P2 UX |
+| CI | ✅ GitHub Actions（windows-latest, 4 job） |
+| 公开文档 | ✅ README + CHANGELOG + OpenSpec |
+
+**版本号**：v0.6.0 (production-grade) → v0.7.0 (planned for 2026-06-10)
