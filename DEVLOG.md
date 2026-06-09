@@ -366,3 +366,77 @@ npm run db:logs     # tail 日志
 - [ ] 测试连接 → 跑 SQL → 看历史
 
 如果数据库挂了，参考 §6.1 一键复用命令 30 秒拉起来。
+
+---
+
+## 11. OpenSpec 引入 (2026-06-09) ✅
+
+参考 [Fission-AI/OpenSpec](https://github.com/Fission-AI/OpenSpec) 为本项目建立规范驱动的开发流程。
+
+### 11.1 目录结构
+```
+openspec/
+├── AGENTS.md                 ← AI 开发助手指南
+├── README.md                 ← OpenSpec 流程总览
+├── project.md                ← 项目上下文（技术栈、约定）
+├── specs/                    ← 9 个能力域稳定规范
+│   ├── ssh-connection/        ← SSH 连接生命周期
+│   ├── ssh-command-execution/ ← PTY/命令/历史/补全
+│   ├── ssh-session-management/← 多会话/keepalive/清理
+│   ├── sftp-file-transfer/    ← 浏览/CRUD/编辑
+│   ├── database-management/   ← DB + 隧道 + 浏览 + 查询
+│   ├── docker-management/     ← 容器/镜像/日志
+│   ├── security/              ← 凭证/known_hosts/审计
+│   ├── ui-product/            ← 命令面板/快捷键/导出
+│   └── persistence/           ← localStorage + SQLite + 设置
+└── changes/                  ← 变更集（proposal/design/tasks/specs）
+    ├── 2026-06-09-v0-5-core-experience/   ← 当前进行中
+    └── archive/                            ← 3 个历史变更
+        ├── 2026-06-08-v0-1-scaffold/
+        ├── 2026-06-08-v0-3-sftp/
+        └── 2026-06-08-v0-4-mysql-tunnel/
+```
+
+### 11.2 v0.5 active change 4 工件
+- [`.openspec.yaml`](file:///d:/pyworkplace/ssh-echo/openspec/changes/2026-06-09-v0-5-core-experience/.openspec.yaml) — 元数据（name/owner/touched_capabilities）
+- [proposal.md](file:///d:/pyworkplace/ssh-echo/openspec/changes/2026-06-09-v0-5-core-experience/proposal.md) — Why / What / 影响
+- [design.md](file:///d:/pyworkplace/ssh-echo/openspec/changes/2026-06-09-v0-5-core-experience/design.md) — 技术选型 / 决策 / 风险
+- [tasks.md](file:///d:/pyworkplace/ssh-echo/openspec/changes/2026-06-09-v0-5-core-experience/tasks.md) — 8 章节 39 任务全 `[x]`
+- 5 个 spec delta：session-card-actions / global-command-palette / saved-queries / export-results / connection-loss-resilience
+
+### 11.3 工作流
+- **新功能**：建 `openspec/changes/<name>/`，先写 proposal → spec deltas → design → tasks
+- **完成**：任务全 `[x]` 后移入 `changes/archive/YYYY-MM-DD-<name>/`
+- **稳定规范**：`changes/*/specs/*/spec.md` 合并进 `specs/*/spec.md`
+
+---
+
+## 12. v0.6 大厂生产级 (2026-06-09) ✅
+
+按 OpenSpec 流程 5 阶段全部走完。详见 [openspec/changes/archive/2026-06-09-v0-6-production-grade/](file:///d:/pyworkplace/ssh-echo/openspec/changes/archive/2026-06-09-v0-6-production-grade/)。
+
+### 12.1 实施清单（9 章节全 `[x]`）
+| 章节 | 内容 |
+|------|------|
+| **1. 测试基础设施** | vitest + Testing Library + jsdom + setup.ts + 4 个 npm 脚本 |
+| **2. ErrorBoundary** | [ErrorBoundary.tsx](file:///d:/pyworkplace/ssh-echo/src/components/ErrorBoundary/ErrorBoundary.tsx) + App.tsx 挂载 |
+| **3. Skeleton 骨架屏** | [Skeleton.tsx](file:///d:/pyworkplace/ssh-echo/src/components/Skeleton/Skeleton.tsx) 4 个 variant + DB 历史面板接入 |
+| **4. CI Pipeline** | [ci.yml](file:///d:/pyworkplace/ssh-echo/.github/workflows/ci.yml) (windows-latest) |
+| **5. a11y** | Sidebar / SessionCard / Trash / History clear 全 aria-label + focus-ring |
+| **6. Telemetry** | [telemetry.ts](file:///d:/pyworkplace/ssh-echo/src/lib/telemetry.ts) + [logger.ts](file:///d:/pyworkplace/ssh-echo/src/lib/logger.ts) + 敏感字段剔除 |
+| **7. 公开文档** | [README.md](file:///d:/pyworkplace/ssh-echo/README.md) + [CHANGELOG.md](file:///d:/pyworkplace/ssh-echo/CHANGELOG.md) |
+| **8. 单元测试** | **29/29 通过**：utils 14 + savedQuery 7 + telemetry 5 + ErrorBoundary 3 |
+| **9. 验证** | type-check ✅ lint ✅ test ✅ |
+
+### 12.2 关键数字
+- **29 tests / 4 suites / ~150 ms**
+- **8 新文件 / 7 修改 / 1 删除**
+- **OpenSpec 工件**：4 (proposal/design/tasks/.yaml) + 3 spec deltas
+- **零类型错误，零 ESLint 错误**
+
+### 12.3 后续 v0.7 候选
+- 启动 UI：Sentry 适配 / 启动画面 / Splash
+- 测试：Playwright E2E
+- 文档：截图/GIF 录制
+- 设置页：telemetry 开关 UI
+- HomePage 加载态用 Skeleton
