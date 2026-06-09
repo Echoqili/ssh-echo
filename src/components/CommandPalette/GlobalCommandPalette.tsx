@@ -1,0 +1,205 @@
+import { useEffect, useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import {
+  Command,
+  Home,
+  Terminal,
+  FolderOpen,
+  Database,
+  Container,
+  Settings,
+  Plus,
+  Server,
+  History,
+  Hash,
+} from "lucide-react";
+import { useCommandStore } from "@/stores/commandStore";
+import { useSessionStore } from "@/stores/sessionStore";
+import { cn } from "@/lib/utils";
+
+/**
+ * 全局命令面板
+ * - Cmd/Ctrl+K 唤起
+ * - 跨页面导航 + 命令历史 + 会话快速启动
+ */
+export function GlobalCommandPalette() {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [index, setIndex] = useState(0);
+  const navigate = useNavigate();
+
+  const { history, searchHistory, addToHistory } = useCommandStore();
+  const { sessions } = useSessionStore();
+
+  // 全局快捷键
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setOpen((o) => !o);
+      } else if (e.key === "Escape" && open) {
+        setOpen(false);
+      }
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [open]);
+
+  // 打开时重置
+  useEffect(() => {
+    if (open) {
+      setQuery("");
+      setIndex(0);
+    }
+  }, [open]);
+
+  /** 候选项：导航 + 历史 + 会话 */
+  const items = useMemo(() => {
+    const navs: PaletteItem[] = [
+      { id: "nav:home", kind: "nav", label: "首页", sub: "/", icon: <Home className="h-4 w-4" />, action: () => navigate("/") },
+      { id: "nav:terminal", kind: "nav", label: "终端", sub: "/terminal", icon: <Terminal className="h-4 w-4" />, action: () => navigate("/terminal") },
+      { id: "nav:sftp", kind: "nav", label: "SFTP", sub: "/sftp", icon: <FolderOpen className="h-4 w-4" />, action: () => navigate("/sftp") },
+      { id: "nav:database", kind: "nav", label: "数据库", sub: "/database", icon: <Database className="h-4 w-4" />, action: () => navigate("/database") },
+      { id: "nav:docker", kind: "nav", label: "容器", sub: "/docker", icon: <Container className="h-4 w-4" />, action: () => navigate("/docker") },
+      { id: "nav:settings", kind: "nav", label: "设置", sub: "/settings", icon: <Settings className="h-4 w-4" />, action: () => navigate("/settings") },
+      { id: "nav:new", kind: "action", label: "新建 SSH 连接", icon: <Plus className="h-4 w-4" />, action: () => navigate("/") },
+    ];
+
+    const sessionItems: PaletteItem[] = sessions.map((s) => ({
+      id: `sess:${s.id}`,
+      kind: "session",
+      label: s.name,
+      sub: `${s.username}@${s.host}:${s.port}`,
+      icon: <Server className="h-4 w-4 text-blue-500" />,
+      action: () => navigate(`/terminal/${s.id}`),
+    }));
+
+    const historyMatches = query
+      ? searchHistory(query, 10)
+      : history.slice(0, 10).reverse();
+    const historyItems: PaletteItem[] = historyMatches.map((h, i) => ({
+      id: `hist:${i}:${h.text}`,
+      kind: "history",
+      label: h.text,
+      sub: h.source === "history" ? "历史命令" : h.source,
+      icon: <History className="h-4 w-4 text-muted-foreground" />,
+      action: () => {
+        addToHistory(h.text);
+        navigate("/terminal");
+      },
+    }));
+
+    const q = query.trim().toLowerCase();
+    const filter = (it: PaletteItem) =>
+      !q ||
+      it.label.toLowerCase().includes(q) ||
+      (it.sub?.toLowerCase().includes(q) ?? false);
+
+    return [...navs.filter(filter), ...sessionItems.filter(filter), ...historyItems.filter(filter)];
+  }, [query, history, sessions, navigate, searchHistory, addToHistory]);
+
+  // 选中项变化时滚动
+  useEffect(() => {
+    if (index >= items.length) setIndex(Math.max(0, items.length - 1));
+  }, [items.length, index]);
+
+  if (!open) return null;
+
+  const select = (it: PaletteItem) => {
+    it.action();
+    setOpen(false);
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 p-4 pt-[15vh]"
+      onClick={() => setOpen(false)}
+    >
+      <div
+        className="w-full max-w-2xl overflow-hidden rounded-lg border bg-card shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center gap-2 border-b px-3 py-2">
+          <Command className="h-4 w-4 text-muted-foreground" />
+          <input
+            autoFocus
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setIndex(0);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowDown") {
+                e.preventDefault();
+                setIndex((i) => Math.min(i + 1, items.length - 1));
+              } else if (e.key === "ArrowUp") {
+                e.preventDefault();
+                setIndex((i) => Math.max(i - 1, 0));
+              } else if (e.key === "Enter") {
+                e.preventDefault();
+                if (items[index]) select(items[index]);
+              }
+            }}
+            placeholder="搜索页面、会话、命令… (Esc 关闭)"
+            className="flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+          />
+          <kbd className="rounded border bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+            ESC
+          </kbd>
+        </div>
+        <div className="max-h-[50vh] overflow-y-auto">
+          {items.length === 0 ? (
+            <div className="p-6 text-center text-sm text-muted-foreground">
+              未匹配到「{query}」
+            </div>
+          ) : (
+            <div className="py-1">
+              {items.map((it, i) => (
+                <button
+                  key={it.id}
+                  onClick={() => select(it)}
+                  onMouseEnter={() => setIndex(i)}
+                  className={cn(
+                    "flex w-full items-center gap-3 px-3 py-2 text-left text-sm transition-colors",
+                    i === index
+                      ? "bg-accent text-accent-foreground"
+                      : "hover:bg-accent/40"
+                  )}
+                >
+                  {it.icon ?? <Hash className="h-4 w-4 text-muted-foreground" />}
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate">{it.label}</div>
+                    {it.sub && (
+                      <div className="truncate text-[11px] text-muted-foreground">
+                        {it.sub}
+                      </div>
+                    )}
+                  </div>
+                  <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                    {it.kind}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+        <div className="flex items-center justify-between border-t bg-card/30 px-3 py-1.5 text-[10px] text-muted-foreground">
+          <div className="flex items-center gap-2">
+            <kbd className="rounded border bg-background px-1">↑↓</kbd> 选择
+            <kbd className="rounded border bg-background px-1">↵</kbd> 打开
+          </div>
+          <div>{items.length} 项</div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface PaletteItem {
+  id: string;
+  kind: "nav" | "action" | "session" | "history";
+  label: string;
+  sub?: string;
+  icon?: React.ReactNode;
+  action: () => void;
+}

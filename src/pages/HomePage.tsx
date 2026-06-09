@@ -11,11 +11,15 @@ import {
   Shield,
   Bot,
   Terminal as TerminalIcon,
+  Database as DatabaseIcon,
+  Container,
+  Trash2,
 } from "lucide-react";
 import { useSessionStore, type Session } from "@/stores/sessionStore";
 import { sshApi, type SshConnectConfig } from "@/lib/tauri";
 import { uuid } from "@/lib/utils";
 import { toast } from "sonner";
+import { cn } from "@/lib/utils";
 
 /**
  * 首页 - 极简风格
@@ -28,7 +32,7 @@ import { toast } from "sonner";
 export function HomePage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const { sessions, addSession } = useSessionStore();
+  const { sessions, addSession, removeSession } = useSessionStore();
   const [open, setOpen] = useState(false);
   const [importing, setImporting] = useState(false);
 
@@ -166,22 +170,14 @@ export function HomePage() {
           ) : (
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
               {recent.map((s) => (
-                <button
+                <SessionCard
                   key={s.id}
-                  onClick={() => navigate(`/terminal/${s.id}`)}
-                  className="group flex items-center gap-3 rounded-lg border bg-card p-3 text-left transition-colors hover:border-primary/50 hover:bg-accent"
-                >
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-muted">
-                    <Server className="h-4 w-4" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-sm font-medium">{s.name}</div>
-                    <div className="truncate text-xs text-muted-foreground">
-                      {s.username}@{s.host}:{s.port}
-                    </div>
-                  </div>
-                  <TerminalIcon className="h-4 w-4 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
-                </button>
+                  session={s}
+                  onOpen={(path) => navigate(path)}
+                  onRemove={() => {
+                    if (confirm(`删除「${s.name}」?`)) removeSession(s.id);
+                  }}
+                />
               ))}
             </div>
           )}
@@ -341,6 +337,95 @@ function Feature({
       <div className="text-sm font-medium">{title}</div>
       <div className="mt-0.5 text-xs text-muted-foreground">{desc}</div>
     </div>
+  );
+}
+
+/**
+ * SSH 会话卡片 - 一键四开（终端/SFTP/DB/Docker）
+ */
+function SessionCard({
+  session: s,
+  onOpen,
+  onRemove,
+}: {
+  session: Session;
+  onOpen: (path: string) => void;
+  onRemove: () => void;
+}) {
+  return (
+    <div className="group rounded-lg border bg-card p-3 transition-colors hover:border-primary/50">
+      <button
+        onClick={() => onOpen(`/terminal/${s.id}`)}
+        className="flex w-full items-center gap-3 text-left"
+      >
+        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-muted">
+          <Server className="h-4 w-4" />
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-sm font-medium">{s.name}</div>
+          <div className="truncate text-xs text-muted-foreground">
+            {s.username}@{s.host}:{s.port}
+          </div>
+        </div>
+      </button>
+      {/* 四个动作按钮 */}
+      <div className="mt-2 flex items-center gap-1">
+        <ActionBtn
+          icon={<TerminalIcon className="h-3 w-3" />}
+          label="终端"
+          onClick={() => onOpen(`/terminal/${s.id}`)}
+        />
+        <ActionBtn
+          icon={<FolderOpen className="h-3 w-3" />}
+          label="SFTP"
+          onClick={() => onOpen(`/sftp/${s.id}`)}
+        />
+        <ActionBtn
+          icon={<DatabaseIcon className="h-3 w-3" />}
+          label="数据库"
+          onClick={() => onOpen(`/database`)}
+        />
+        <ActionBtn
+          icon={<Container className="h-3 w-3" />}
+          label="容器"
+          onClick={() => onOpen(`/docker/${s.id}`)}
+        />
+        <div className="flex-1" />
+        <button
+          onClick={(e) => {
+            e.stopPropagation();
+            onRemove();
+          }}
+          className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity hover:bg-destructive/20 hover:text-destructive group-hover:opacity-100"
+          title="删除"
+        >
+          <Trash2 className="h-3 w-3" />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function ActionBtn({
+  icon,
+  label,
+  onClick,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      className={cn(
+        "flex h-6 items-center gap-1 rounded border bg-background px-1.5 text-[10px]",
+        "text-muted-foreground transition-colors hover:border-primary/50 hover:bg-accent hover:text-foreground"
+      )}
+    >
+      {icon}
+      {label}
+    </button>
   );
 }
 

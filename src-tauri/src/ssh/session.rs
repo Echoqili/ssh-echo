@@ -22,12 +22,24 @@ pub struct PtyShell {
     app_handle: AppHandle,
 }
 
+/// 会话摘要（返回给前端）
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct SessionInfo {
+    pub id: SessionId,
+    pub host: String,
+    pub username: String,
+    pub status: String,
+    pub created_at: i64,
+}
+
 /// 会话管理器
 #[derive(Clone)]
 pub struct SessionManager {
     sessions: Arc<Mutex<HashMap<SessionId, Arc<Mutex<SshClient>>>>>,
     shells: Arc<RwLock<HashMap<SessionId, Arc<Mutex<PtyShell>>>>>,
     app_handle: Arc<StdMutex<Option<AppHandle>>>,
+    /// 会话元数据（host, username, created_at）
+    metadata: Arc<StdMutex<HashMap<SessionId, SessionInfo>>>,
 }
 
 /// SSH 会话（轻量句柄，零拷贝）
@@ -44,6 +56,7 @@ impl SessionManager {
             sessions: Arc::new(Mutex::new(HashMap::new())),
             shells: Arc::new(RwLock::new(HashMap::new())),
             app_handle: Arc::new(StdMutex::new(None)),
+            metadata: Arc::new(StdMutex::new(HashMap::new())),
         }
     }
 
@@ -55,6 +68,10 @@ impl SessionManager {
     /// 创建新会话
     pub async fn create(&self, config: HostConfig) -> Result<SshSession> {
         let id = Uuid::new_v4().to_string();
+        let host = config.host.clone();
+        let username = config.user.clone();
+        let now = chrono::Utc::now().timestamp_millis();
+
         let mut client = SshClient::new(config);
         client.connect().await?;
 
@@ -66,7 +83,15 @@ impl SessionManager {
             app_handle: self.app_handle.clone(),
         };
 
-        self.sessions.lock().await.insert(id, client);
+        // 记录元数据
+        self.metadata.lock().unwrap().insert(id.clone(), SessionInfo {
+            id: id.clone(),
+            host,
+            username,
+            status: "connected".to_string(),
+            created_at: now,
+        });
+        self.sessions.lock().await.insert(id.clone(), client);
         Ok(session)
     }
 

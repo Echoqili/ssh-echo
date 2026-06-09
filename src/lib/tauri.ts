@@ -81,8 +81,30 @@ export const dbApi = {
     invoke<number>("db_history_add", { entry }),
 };
 
-// ============= Config =============
+// ============= SFTP =============
 
+export const sftpApi = {
+  /** 列出目录内容 */
+  listDir: (sessionId: string, path: string) =>
+    invoke<SftpFileEntry[]>("sftp_list_dir", { sessionId, path }),
+  /** 读取文件（返回字节数组） */
+  readFile: (sessionId: string, path: string) =>
+    invoke<number[]>("sftp_read_file", { sessionId, path }),
+  /** 写入文件 */
+  writeFile: (sessionId: string, path: string, contents: number[]) =>
+    invoke<void>("sftp_write_file", { sessionId, path, contents }),
+  /** 创建目录 */
+  createDir: (sessionId: string, path: string) =>
+    invoke<void>("sftp_create_dir", { sessionId, path }),
+  /** 删除文件 */
+  removeFile: (sessionId: string, path: string) =>
+    invoke<void>("sftp_remove_file", { sessionId, path }),
+  /** 删除目录 */
+  removeDir: (sessionId: string, path: string) =>
+    invoke<void>("sftp_remove_dir", { sessionId, path }),
+};
+
+// ============= Config =============
 export const configApi = {
   get: () => invoke<AppConfig>("config_get"),
   set: (config: AppConfig) => invoke<void>("config_set", { config }),
@@ -239,4 +261,18 @@ export interface SqlHistoryEntry {
   success: boolean;
   error?: string;
   rowCount: number;
+}
+
+// ============= SFTP Types =============
+
+/** SFTP 文件条目 */
+export interface SftpFileEntry {
+  name: string;
+  path: string;
+  size: number;
+  isDir: boolean;
+  /** Unix 秒 */
+  modified: number;
+  /** 八进制权限字符串，如 "755" */
+  permissions: string;
 }

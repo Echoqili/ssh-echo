@@ -8,6 +8,7 @@ import { SftpPage } from "@/pages/SftpPage";
 import { DatabasePage } from "@/pages/DatabasePage";
 import { DockerPage } from "@/pages/DockerPage";
 import { SettingsPage } from "@/pages/SettingsPage";
+import { GlobalCommandPalette } from "@/components/CommandPalette/GlobalCommandPalette";
 import { useThemeStore } from "@/stores/themeStore";
 import { useI18n } from "@/i18n";
 
@@ -47,6 +48,7 @@ export default function App() {
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>
+      <GlobalCommandPalette />
       <Toaster position="top-right" richColors />
     </>
   );
