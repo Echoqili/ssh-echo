@@ -9,8 +9,10 @@ import { DatabasePage } from "@/pages/DatabasePage";
 import { DockerPage } from "@/pages/DockerPage";
 import { SettingsPage } from "@/pages/SettingsPage";
 import { GlobalCommandPalette } from "@/components/CommandPalette/GlobalCommandPalette";
+import { ErrorBoundary } from "@/components/ErrorBoundary/ErrorBoundary";
 import { useThemeStore } from "@/stores/themeStore";
 import { useI18n } from "@/i18n";
+import { reportEvent } from "@/lib/telemetry";
 
 export default function App() {
   const { theme } = useThemeStore();
@@ -35,8 +37,19 @@ export default function App() {
     document.documentElement.lang = i18n.language;
   }, [i18n.language]);
 
+  // 启动性能埋点
+  useEffect(() => {
+    const nav = performance.getEntriesByType("navigation")[0] as
+      | PerformanceNavigationTiming
+      | undefined;
+    reportEvent("app_start", {
+      domContentLoaded: nav?.domContentLoadedEventEnd ?? 0,
+      loadComplete: nav?.loadEventEnd ?? 0,
+    });
+  }, []);
+
   return (
-    <>
+    <ErrorBoundary>
       <Routes>
         <Route path="/" element={<Layout />}>
           <Route index element={<HomePage />} />
@@ -50,6 +63,6 @@ export default function App() {
       </Routes>
       <GlobalCommandPalette />
       <Toaster position="top-right" richColors />
-    </>
+    </ErrorBoundary>
   );
 }

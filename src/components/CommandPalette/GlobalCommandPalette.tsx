@@ -116,6 +116,9 @@ export function GlobalCommandPalette() {
       onClick={() => setOpen(false)}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="命令面板"
         className="w-full max-w-2xl overflow-hidden rounded-lg border bg-card shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >

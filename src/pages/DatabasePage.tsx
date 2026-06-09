@@ -42,6 +42,7 @@ import {
 } from "@/lib/tauri";
 import { cn, formatDuration } from "@/lib/utils";
 import { useSavedQueryStore } from "@/stores/savedQueryStore";
+import { Skeleton } from "@/components/Skeleton/Skeleton";
 
 /**
  * 数据库管理页面
@@ -79,6 +80,7 @@ export function DatabasePage() {
 
   // SQL 历史
   const [history, setHistory] = useState<SqlHistoryEntry[]>([]);
+  const [isHistoryLoading, setIsHistoryLoading] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [showSaved, setShowSaved] = useState(false);
 
@@ -90,11 +92,14 @@ export function DatabasePage() {
 
   // 加载历史（每次执行后 / 连接切换时）
   const reloadHistory = async (cid?: string) => {
+    setIsHistoryLoading(true);
     try {
       const list = await dbApi.historyList(cid);
       setHistory(list);
     } catch {
       // 忽略
+    } finally {
+      setIsHistoryLoading(false);
     }
   };
 
@@ -720,6 +725,7 @@ export function DatabasePage() {
         {showHistory && (
           <HistoryPanel
             entries={history}
+            loading={isHistoryLoading}
             onPick={(e) => setSql(e.sql)}
             onRun={(e) => {
               setSql(e.sql);
@@ -1106,11 +1112,13 @@ function ConnectionDialog({
 
 function HistoryPanel({
   entries,
+  loading,
   onPick,
   onRun,
   onClear,
 }: {
   entries: SqlHistoryEntry[];
+  loading?: boolean;
   onPick: (e: SqlHistoryEntry) => void;
   onRun: (e: SqlHistoryEntry) => void;
   onClear: () => void;
@@ -1125,13 +1133,20 @@ function HistoryPanel({
         <button
           onClick={onClear}
           disabled={entries.length === 0}
+          aria-label="清空历史记录"
           className="flex h-6 items-center gap-1 rounded px-1.5 text-[10px] text-muted-foreground hover:bg-accent disabled:opacity-40"
         >
           <Trash2 className="h-3 w-3" /> 清空
         </button>
       </div>
       <div className="flex-1 overflow-y-auto">
-        {entries.length === 0 ? (
+        {loading ? (
+          <div className="space-y-2 p-2">
+            {Array.from({ length: 5 }).map((_, i) => (
+              <Skeleton key={i} variant="row" />
+            ))}
+          </div>
+        ) : entries.length === 0 ? (
           <div className="px-3 py-8 text-center text-xs text-muted-foreground">
             暂无执行记录
           </div>

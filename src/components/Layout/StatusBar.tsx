@@ -18,7 +18,11 @@ export function StatusBar() {
     typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform);
 
   return (
-    <footer className="flex h-6 shrink-0 items-center justify-between border-t bg-card/50 px-3 text-xs text-muted-foreground">
+    <footer
+      role="status"
+      aria-label="应用状态栏"
+      className="flex h-6 shrink-0 items-center justify-between border-t bg-card/50 px-3 text-xs text-muted-foreground"
+    >
       <div className="flex items-center gap-3">
         <span>🟢 {sessions.length} {sessions.length === 1 ? "session" : "sessions"}</span>
         <span>🔐 Encrypted</span>
@@ -29,7 +33,9 @@ export function StatusBar() {
           {isMac ? "⌘" : "Ctrl"}K
         </kbd>
         <span>命令面板</span>
-        <span>{now.toLocaleTimeString()}</span>
+        <span aria-label={`当前时间 ${now.toLocaleTimeString()}`}>
+          {now.toLocaleTimeString()}
+        </span>
         <span>SSH ECHO v0.1.0</span>
       </div>
     </footer>

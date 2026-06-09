@@ -168,7 +168,11 @@ export function HomePage() {
           {recent.length === 0 ? (
             <EmptyState />
           ) : (
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            <div
+              className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3"
+              role="list"
+              aria-label="最近会话"
+            >
               {recent.map((s) => (
                 <SessionCard
                   key={s.id}
@@ -374,21 +378,25 @@ function SessionCard({
           icon={<TerminalIcon className="h-3 w-3" />}
           label="终端"
           onClick={() => onOpen(`/terminal/${s.id}`)}
+          ariaLabel={`打开 ${s.name} 的终端`}
         />
         <ActionBtn
           icon={<FolderOpen className="h-3 w-3" />}
           label="SFTP"
           onClick={() => onOpen(`/sftp/${s.id}`)}
+          ariaLabel={`打开 ${s.name} 的 SFTP`}
         />
         <ActionBtn
           icon={<DatabaseIcon className="h-3 w-3" />}
           label="数据库"
           onClick={() => onOpen(`/database`)}
+          ariaLabel={`打开 ${s.name} 的数据库`}
         />
         <ActionBtn
           icon={<Container className="h-3 w-3" />}
           label="容器"
           onClick={() => onOpen(`/docker/${s.id}`)}
+          ariaLabel={`打开 ${s.name} 的容器`}
         />
         <div className="flex-1" />
         <button
@@ -396,7 +404,8 @@ function SessionCard({
             e.stopPropagation();
             onRemove();
           }}
-          className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity hover:bg-destructive/20 hover:text-destructive group-hover:opacity-100"
+          className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity hover:bg-destructive/20 hover:text-destructive group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          aria-label={`删除会话 ${s.name}`}
           title="删除"
         >
           <Trash2 className="h-3 w-3" />
@@ -410,17 +419,21 @@ function ActionBtn({
   icon,
   label,
   onClick,
+  ariaLabel,
 }: {
   icon: React.ReactNode;
   label: string;
   onClick: () => void;
+  ariaLabel?: string;
 }) {
   return (
     <button
       onClick={onClick}
+      aria-label={ariaLabel ?? label}
       className={cn(
         "flex h-6 items-center gap-1 rounded border bg-background px-1.5 text-[10px]",
-        "text-muted-foreground transition-colors hover:border-primary/50 hover:bg-accent hover:text-foreground"
+        "text-muted-foreground transition-colors hover:border-primary/50 hover:bg-accent hover:text-foreground",
+        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       )}
     >
       {icon}
