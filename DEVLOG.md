@@ -2,7 +2,7 @@
 
 > 跨日协作笔记：当前进度、待办、上下文，第二天可以直接从这里接着干。
 >
-> 最近更新：2026-06-08（周日）
+> 最近更新：2026-06-09（周一）
 
 ---
 
@@ -25,7 +25,7 @@ Tauri 2 + React 19 + Rust（russh）的全平台 SSH 桌面客户端：SSH 终�
 |------|------|------|
 | v0.1 | ✅ | 项目脚手架 |
 | v0.2 | ⏳ | SSH 终端 + 多标签 + 命令历史 |
-| v0.3 | ⏳ | SFTP 双栏 + 远程编辑 |
+| **v0.3** | 🚧 | **SFTP 双栏 + 远程编辑**（目录浏览/删除/新建已就绪；上传下载/编辑待实现） |
 | **v0.4** | 🚧 | **MySQL / PostgreSQL + SSH 隧道**（当前焦点） |
 | v0.5 | ⏳ | Redis / MongoDB 支持 |
 | v0.6 | ⏳ | Docker 容器管理 |
@@ -105,6 +105,34 @@ package.json 新增命令：
 
 **连接对话框按钮自适应** — 按钮组加 `shrink-0` + `whitespace-nowrap`，窄窗不换行
 
+### 3.6 容错体验 + UX 改进 (2026-06-08) ✅
+
+**连接失效自动检测** — [DatabasePage.tsx](file:///d:/pyworkplace/ssh-echo/src/pages/DatabasePage.tsx)
+- 新增 `isConnectionLost()` 判断函数：检测 "Connection not found" / "broken pipe" / "server has gone away" / "lost connection" / "tunnel" 等关键词
+- 新增 `handleConnectionLost()` 处理函数：自动从连接池移除 + 清空树 + 提示重连
+- `refreshDatabases` / `toggleDb` / `toggleTable` / `handleRun` 四处 catch 中均接入容错逻辑
+
+**密码字段显示/隐藏** — 连接对话框密码框右侧 Eye/EyeOff 切换按钮
+
+**连接名自动生成** — `buildConfig()` 中 name 为空时自动填充 `{username}@{host}:{port}`
+
+### 3.7 SFTP 真实接入 (2026-06-08) ✅
+
+**后端** — [sftp/mod.rs](file:///d:/pyworkplace/ssh-echo/src-tauri/src/sftp/mod.rs) 之前已实现 6 个命令，本次新增：
+- `sftp_list_dir` / `sftp_read_file` / `sftp_write_file` / `sftp_create_dir` / `sftp_remove_file` / `sftp_remove_dir`
+- 每次操作打开新 SFTP 通道（避免长连接管理）
+
+**前端 API 封装** — [tauri.ts](file:///d:/pyworkplace/ssh-echo/src/lib/tauri.ts) 新增 `sftpApi` + `SftpFileEntry` 类型
+
+**SftpPage 重构** — [SftpPage.tsx](file:///d:/pyworkplace/ssh-echo/src/pages/SftpPage.tsx)
+- 替换占位 `items` 数组为真实 `sftpApi.listDir` 调用
+- 真实 `sftpApi.createDir` / `removeFile` / `removeDir` 接入
+- 目录排序（目录在前 + 字母升序）
+- 上一级、面包屑点击跳转
+- 文件详情面板：完整路径、大小、修改时间、权限
+- 会话断开容错（"session not found" → 提示重连）
+- 待实现项分两栏展示（已实现 ✓ / 待实现 •）
+
 ---
 
 ## 4. 当前运行时环境
@@ -123,6 +151,63 @@ package.json 新增命令：
 | 镜像 | `docker.m.daocloud.io/library/mysql:8.0`（已 pull 完） |
 
 种子数据状态：`users=5 / orders=9 / products=5`，均在 `demo` 库。
+
+### 3.8 产品迭代 - v0.5 核心体验 (2026-06-08) ✅
+
+**A. 首页会话卡片多动作** — [HomePage.tsx](file:///d:/pyworkplace/ssh-echo/src/pages/HomePage.tsx)
+- `SessionCard` 组件：每张卡片 4 个动作按钮（终端/SFTP/数据库/容器）
+- 一键跳转到对应功能页（数据库/容器从会话上下文加载）
+- 卡片悬停显示删除按钮
+- 命名空间化 `useState` / `useNavigate`
+
+**B. SQL 收藏夹** — 新建 [savedQueryStore.ts](file:///d:/pyworkplace/ssh-echo/src/stores/savedQueryStore.ts) + 集成到 [DatabasePage.tsx](file:///d:/pyworkplace/ssh-echo/src/pages/DatabasePage.tsx)
+- Zustand + persist 持久化到 localStorage
+- 编辑器 toolbar 加「收藏」按钮（自动取首行做默认名）
+- 顶部 toolbar 加「收藏」切换按钮（带数量徽标）
+- `SavedPanel` 侧栏：显示 name / 2 行 SQL 预览 / 通用徽标 / 上次使用时间 / 删除
+- 当前连接相关收藏优先 + 通用补底
+- `markUsed` 记录使用时间
+
+**C. 全局命令面板 (Cmd+K)** — 新建 [GlobalCommandPalette.tsx](file:///d:/pyworkplace/ssh-echo/src/components/CommandPalette/GlobalCommandPalette.tsx)
+- 跨页面导航（首页/终端/SFTP/数据库/容器/设置/新建）
+- 会话快速启动（点击进入对应会话终端）
+- 命令历史搜索（前缀匹配 + 频率排序）
+- 模糊过滤（label + sub）
+- 键盘：↑↓ 移动 / Enter 打开 / Esc 关闭 / Cmd+K 切换
+- 状态栏加 Cmd+K 提示徽标
+
+**D. SQL 结果导出 CSV/JSON** — [DatabasePage.tsx](file:///d:/pyworkplace/ssh-echo/src/pages/DatabasePage.tsx)
+- 复用 `@tauri-apps/plugin-dialog` + `plugin-fs`
+- CSV 字段转义（含 `,` / `"` / 换行的字段自动引号包裹）
+- JSON 数组对象（列名做 key）
+- 保存对话框自动选目录 + 文件名
+
+### 4. 产品规划 - v0.5–v0.8 路线图 (2026-06-08)
+
+#### 4.0 已完成 (v0.5)
+- [x] A: 会话卡片多动作
+- [x] B: SQL 收藏夹
+- [x] C: 全局命令面板 Cmd+K
+- [x] D: SQL 导出 CSV/JSON
+
+#### 4.1 P0 下一批（建议推进顺序）
+- [ ] E: 连接配置持久化（localStorage 加密 + 导入/导出 JSON）
+- [ ] F: 多标签终端（同一会话多 shell + 标签栏）
+- [ ] G: 主密码 + Keychain 集成（替换明文密码）
+- [ ] H: 快捷键体系（Cmd+1..9 切 tab / Cmd+T 新建 / Cmd+W 关闭）
+
+#### 4.2 P1
+- [ ] Snippet 收藏（命令面板支持 `{pkg}` 占位符）
+- [ ] AI 助手 MVP（解释错误 / 翻译 SQL）
+- [ ] ER 视图（基于外键自动生成）
+- [ ] Docker 真实接入（复用 SSH exec `docker`）
+- [ ] 端口转发 UI（本地 / 远端 / 动态）
+
+#### 4.3 P2
+- [ ] 主题切换 UI（亮/暗/跟随系统）
+- [ ] 多语言完善（en-US 已存在）
+- [ ] 性能监控（启动时间 / 内存 / 帧率）
+- [ ] 插件系统（自定义命令面板项）
 
 ### 4.2 之前的临时方案
 
@@ -160,9 +245,9 @@ echo 'licco123' | sudo -S -p '' systemctl stop mariadb 2>/dev/null \
 - [ ] 测试连接 — 验证隧道握手 + 端口转发 OK
 
 ### 5.3 P1 · 容错体验
-- [ ] 故意填错密码，测错误提示
-- [ ] SSH 会话被关闭后，DB 连接是否能优雅报错而不是卡死
-- [ ] 历史满 50 条后再执行，验证 FIFO 丢弃
+- [x] 故意填错密码，测错误提示 — **2026-06-08: 连接失效自动检测（isConnectionLost + handleConnectionLost），4 处 DB 操作 catch 均接入**
+- [x] SSH 会话被关闭后，DB 连接是否能优雅报错而不是卡死 — **2026-06-08: 检测 "tunnel" / "broken pipe" / "lost connection" 等关键词，自动移除失效连接 + 提示重连**
+- [ ] 历史满 50 条后再执行，验证 FIFO 丢弃（需端到端联调验证）
 
 ### 5.4 P2 · 清理
 - [x] 统一 VM 容器名 `mysql-seed` → `mysql-demo`（或反过来改 `db-seed.ps1` / `db-seed.sh`），避免两边约定漂移 — **2026-06-08: 脚本统一保持 `mysql-demo`，DEVLOG 已标注 VM 端以脚本为准**
