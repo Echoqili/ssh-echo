@@ -6,21 +6,34 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 use crate::{Error, Result};
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HostConfig {
     pub name: String,
     pub host: String,
+    #[serde(default = "default_port")]
     pub port: u16,
     pub user: String,
-    pub auth_method: String,  // password, publickey, agent
+    #[serde(default = "default_auth_method")]
+    pub auth_method: String,
+    #[serde(default)]
     pub password: Option<String>,
+    #[serde(default)]
     pub identity_file: Option<String>,
+    #[serde(default)]
     pub identity_passphrase: Option<String>,
+    #[serde(default = "default_timeout")]
     pub timeout: u64,
+    #[serde(default)]
     pub proxy_jump: Option<String>,
+    #[serde(default)]
     pub group: Option<String>,
+    #[serde(default)]
     pub tags: Vec<String>,
 }
+
+fn default_port() -> u16 { 22 }
+fn default_auth_method() -> String { "password".into() }
+fn default_timeout() -> u64 { 30 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SshConfig {

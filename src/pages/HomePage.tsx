@@ -38,27 +38,28 @@ export function HomePage() {
 
   // 表单状态
   const [form, setForm] = useState<SshConnectConfig>({
+    name: "",
     host: "",
     port: 22,
-    username: "",
-    authMethod: "password",
+    user: "",
+    auth_method: "password",
     password: "",
   });
 
   const handleConnect = async () => {
-    if (!form.host || !form.username) {
-      toast.error("请填写主机和用户名");
+    if (!form.host || !form.user || !form.name) {
+      toast.error("请填写连接名、主机和用户名");
       return;
     }
     try {
       const sessionId = await sshApi.connect(form);
       const session: Session = {
         id: sessionId,
-        name: `${form.username}@${form.host}`,
+        name: form.name || `${form.user}@${form.host}`,
         host: form.host,
         port: form.port,
-        username: form.username,
-        authMethod: form.authMethod,
+        username: form.user,
+        authMethod: form.auth_method,
         status: "connected",
         createdAt: Date.now(),
         lastActiveAt: Date.now(),
@@ -205,6 +206,18 @@ export function HomePage() {
               </p>
             </div>
             <div className="grid gap-3">
+              <div className="space-y-1.5">
+                <label htmlFor="name" className="text-xs font-medium">
+                  连接名
+                </label>
+                <input
+                  id="name"
+                  placeholder="我的服务器"
+                  value={form.name}
+                  onChange={(e) => setForm({ ...form, name: e.target.value })}
+                  className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus:border-primary"
+                />
+              </div>
               <div className="grid grid-cols-3 gap-2">
                 <div className="col-span-2 space-y-1.5">
                   <label htmlFor="host" className="text-xs font-medium">
@@ -240,8 +253,8 @@ export function HomePage() {
                 <input
                   id="user"
                   placeholder="root"
-                  value={form.username}
-                  onChange={(e) => setForm({ ...form, username: e.target.value })}
+                  value={form.user}
+                    onChange={(e) => setForm({ ...form, user: e.target.value })}
                   className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus:border-primary"
                 />
               </div>
@@ -251,11 +264,11 @@ export function HomePage() {
                 </label>
                 <select
                   id="auth"
-                  value={form.authMethod}
+                  value={form.auth_method}
                   onChange={(e) =>
                     setForm({
                       ...form,
-                      authMethod: e.target.value as SshConnectConfig["authMethod"],
+                      auth_method: e.target.value as SshConnectConfig["auth_method"],
                     })
                   }
                   className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus:border-primary"
@@ -265,7 +278,7 @@ export function HomePage() {
                   <option value="agent">SSH Agent</option>
                 </select>
               </div>
-              {form.authMethod === "password" && (
+              {form.auth_method === "password" && (
                 <div className="space-y-1.5">
                   <label htmlFor="pwd" className="text-xs font-medium">
                     密码
@@ -281,7 +294,7 @@ export function HomePage() {
                   />
                 </div>
               )}
-              {form.authMethod === "publickey" && (
+              {form.auth_method === "publickey" && (
                 <div className="space-y-1.5">
                   <label htmlFor="key" className="text-xs font-medium">
                     私钥路径
@@ -289,9 +302,9 @@ export function HomePage() {
                   <input
                     id="key"
                     placeholder="~/.ssh/id_ed25519"
-                    value={form.identityFile ?? ""}
+                    value={form.identity_file ?? ""}
                     onChange={(e) =>
-                      setForm({ ...form, identityFile: e.target.value })
+                      setForm({ ...form, identity_file: e.target.value })
                     }
                     className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus:border-primary"
                   />

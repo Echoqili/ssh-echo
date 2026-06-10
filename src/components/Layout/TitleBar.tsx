@@ -1,4 +1,5 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { AppLogo } from "./AppLogo";
 
 /**
  * 标题栏
@@ -20,7 +21,7 @@ export function TitleBar() {
       className="flex h-9 shrink-0 items-center justify-between border-b bg-card px-3 select-none"
     >
       <div className="flex items-center gap-2 text-sm font-medium">
-        <span className="text-base">🚀</span>
+        <AppLogo className="h-5 w-5" />
         <span>SSH ECHO</span>
       </div>
       <div className="flex items-center gap-1">

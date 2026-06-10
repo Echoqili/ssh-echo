@@ -114,13 +114,14 @@ export const configApi = {
 // ============= Types =============
 
 export interface SshConnectConfig {
+  name: string;
   host: string;
   port: number;
-  username: string;
-  authMethod: "password" | "publickey" | "agent";
+  user: string;
+  auth_method: "password" | "publickey" | "agent";
   password?: string;
-  identityFile?: string;
-  identityPassphrase?: string;
+  identity_file?: string;
+  identity_passphrase?: string;
   timeout?: number;
 }
 

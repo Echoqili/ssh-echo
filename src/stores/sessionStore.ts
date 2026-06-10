@@ -28,10 +28,25 @@ export const useSessionStore = create<SessionState>()(
       sessions: [],
       activeSessionId: null,
       addSession: (session) =>
-        set((state) => ({
-          sessions: [...state.sessions, session],
-          activeSessionId: session.id,
-        })),
+        set((state) => {
+          // 按 host:port 去重，避免同一服务器出现多个标签
+          const dup = state.sessions.find(
+            (s) => s.host === session.host && s.port === session.port,
+          );
+          if (dup) {
+            // 已存在 → 复用并激活（更新状态和时间）
+            return {
+              sessions: state.sessions.map((s) =>
+                s.id === dup.id
+                  ? { ...session, id: dup.id, status: "connected", lastActiveAt: Date.now() }
+                  : s
+              ),
+              activeSessionId: dup.id,
+            };
+          }
+          // 不存在 → 新增
+          return { sessions: [...state.sessions, session], activeSessionId: session.id };
+        }),
       removeSession: (id) =>
         set((state) => ({
           sessions: state.sessions.filter((s) => s.id !== id),
