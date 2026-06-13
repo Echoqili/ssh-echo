@@ -468,58 +468,57 @@ openspec/
 
 ---
 
-### 13.2 🌅 明日 2026-06-10 — v0.7 启动计划
+### 13.2 📅 2026-06-13 — v0.7 迭代
 
-**主题**：**端到端联调 + 可观测性补全**
+**今日完成：**
 
-#### P0 — 必须完成
+| # | 任务 | 产出 |
+|---|------|------|
+| 1 | **HomePage Skeleton 加载态** | [HomePage.tsx](file:///d:/pyworkplace/ssh-echo/src/pages/HomePage.tsx) — loading 状态 + 3 张 Skeleton card 占位，600ms 后切换真实数据 |
+| 2 | **telemetry 错误限流** | [telemetry.ts](file:///d:/pyworkplace/ssh-echo/src/lib/telemetry.ts) — `errorThrottleMap` + `ERROR_THROTTLE_MS=60s`，同 message 1 分钟内仅上报 1 次 |
+| 3 | **限流单元测试** | [telemetry-toggle.test.ts](file:///d:/pyworkplace/ssh-echo/src/__tests__/lib/telemetry-toggle.test.ts) — 新增 2 用例（同 message 去重 + 不同 message 独立上报），总计 7 用例 |
+| 4 | **Sentry 适配器** | [telemetry.ts](file:///d:/pyworkplace/ssh-echo/src/lib/telemetry.ts) — `SentryReporter` 类 + `initSentry` / `setSentryDsn` / `getSentryDsn`，设置页 DSN 配置 UI，App 启动自动初始化 |
+| 5 | **启动画面 Splash** | [App.tsx](file:///d:/pyworkplace/ssh-echo/src/App.tsx) — 渐变文字 logo + 进度条，800ms 淡出，1200ms 移除 |
+| 6 | **Playwright E2E** | [playwright.config.ts](file:///d:/pyworkplace/ssh-echo/playwright.config.ts) + [e2e/happy-path.spec.ts](file:///d:/pyworkplace/ssh-echo/e2e/happy-path.spec.ts) — 3 个测试（首页加载 / 设置页导航 / 遥测区域可见） |
 
-| # | 任务 | 预估起点 |
-|---|------|----------|
-| 1 | **Windows 本地 `pnpm tauri:dev` 启动** | 装 Rust toolchain + WebView2 |
-| 2 | **远程 VM（192.168.58.130 / licco / licco123）端到端联调** | SSH 终端 → 命令执行 → SFTP 浏览/下载 → DB 连接 → SQL 执行 → Docker 列表 |
-| 3 | **历史 FIFO 验证** | 50+ 条 SQL 后确认自动裁剪 |
-| 4 | **SSH 隧道联调** | DB 通过 SSH 隧道访问 |
+**验证**：`type-check ✅` · `lint ✅` · `test:unit 36/36 ✅`
+
+---
+
+### 13.3 🌅 下一步 — v0.8 候选
+
+| # | 任务 | 状态 |
+|---|------|------|
+| 5 | 设置页 telemetry 开关 UI | ✅ |
+| 6 | HomePage 加载态用 Skeleton | ✅ |
+| 7 | Sentry 适配器实现 | ✅ |
+| 8 | 错误捕获 rate-limit | ✅ |
+| 9 | 启动画面 / Splash | ✅ |
+| 11 | Playwright E2E | ✅ |
 
 #### P1 — 价值显著
 
 | # | 任务 | 理由 |
 |---|------|------|
-| 5 | **设置页 telemetry 开关 UI** | 暴露 [setEnabled](file:///d:/pyworkplace/ssh-echo/src/lib/telemetry.ts) 给用户 |
-| 6 | **HomePage 加载态用 Skeleton** | 利用 [Skeleton.tsx](file:///d:/pyworkplace/ssh-echo/src/components/Skeleton/Skeleton.tsx) 卡 variant |
-| 7 | **Sentry 适配器实现** | 写 [SentryReporter](file:///d:/pyworkplace/ssh-echo/src/lib/telemetry.ts) 类，settings 配 DSN |
-| 8 | **错误捕获 rate-limit** | telemetry.reportError 同 err 1 分钟内仅上报 1 次 |
-
-#### P2 — 锦上添花
-
-| # | 任务 |
-|---|------|
-| 9 | 启动画面 / Splash（启动时显示 logo + 进度） |
-| 10 | 截图录制 3 张（首页 / 终端 / 数据库页）放 `docs/screenshots/` |
-| 11 | Playwright E2E 跑 1 个 happy path（连接 → 终端输入 → 退出） |
-| 12 | 启动时间监控埋点优化（用 `performance.mark`） |
-
-**明日收尾目标**：v0.7 change 开工 → proposal + design + 3 个 spec delta，**至少 P0 全部 [x]**
-
-#### 风险 / 阻塞
-
-- ⚠️ **VM 可用性**：若 192.168.58.130 不可达则联调延后（需先 §6.1 docker 启动 MySQL）
-- ⚠️ **Rust 工具链**：首次安装较慢（5-10 min）
-- ⚠️ **WebView2**：Windows 10 1803 之前需手动装
+| 10 | 截图录制 | 首页 / 终端 / 数据库页放 `docs/screenshots/` |
+| 12 | 启动时间监控埋点优化 | 用 `performance.mark` |
+| 13 | 连接配置持久化 | localStorage 加密 + 导入/导出 JSON |
+| 14 | 多标签终端 | 同一会话多 shell + 标签栏 |
 
 ---
 
-### 13.3 📊 项目当前指标
+### 13.4 📊 项目当前指标
 
 | 指标 | 数值 |
 |------|------|
 | OpenSpec 能力域 | 9 个稳定规范 |
 | OpenSpec 归档变更 | 4 个（v0.1 / v0.3 / v0.4 / v0.5 / v0.6） |
-| 单元测试 | 29 tests / 4 suites / 0.5s |
-| 代码行数 | ~6,000 (TS) + ~3,500 (Rust) |
+| 单元测试 | 36 tests / 5 suites / ~0.15s |
+| E2E 测试 | 3 tests (Playwright) |
+| 代码行数 | ~6,500 (TS) + ~3,500 (Rust) |
 | Devlog 章节 | 13 大节 |
-| 已知 TODO | P0 联调 / P1 适配 / P2 UX |
+| 已知 TODO | P1 截图 / P1 持久化 / P1 多标签 |
 | CI | ✅ GitHub Actions（windows-latest, 4 job） |
 | 公开文档 | ✅ README + CHANGELOG + OpenSpec |
 
-**版本号**：v0.6.0 (production-grade) → v0.7.0 (planned for 2026-06-10)
+**版本号**：v0.7.0 (in progress)

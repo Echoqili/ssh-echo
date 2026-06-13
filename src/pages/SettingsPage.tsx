@@ -4,7 +4,7 @@ import { Link } from "react-router-dom";
 import { ArrowLeft, Sun, Moon, Monitor, Languages, Terminal, Shield, Activity } from "lucide-react";
 import { useThemeStore, type Theme } from "@/stores/themeStore";
 import { cn } from "@/lib/utils";
-import { isEnabled, setEnabled } from "@/lib/telemetry";
+import { isEnabled, setEnabled, getSentryDsn, setSentryDsn } from "@/lib/telemetry";
 
 /**
  * 设置页 - 极简分栏
@@ -148,6 +148,7 @@ export function SettingsPage() {
               }
             >
               <TelemetryToggle />
+              <SentryConfig />
             </Section>
           )}
         </div>
@@ -208,6 +209,42 @@ function TelemetryToggle() {
         <p>存储：<span className="font-mono">localStorage["ssh-echo-telemetry"]</span></p>
         <p>默认 reporter：<span className="font-mono">{import.meta.env.DEV ? "ConsoleReporter (dev)" : "NoopReporter (prod)"}</span></p>
       </div>
+    </div>
+  );
+}
+
+/** Sentry DSN 配置 */
+function SentryConfig() {
+  const [dsn, setLocalDsn] = useState(getSentryDsn());
+
+  const handleSave = () => {
+    setSentryDsn(dsn.trim());
+  };
+
+  return (
+    <div className="mt-4 space-y-2 border-t pt-4">
+      <p className="text-sm font-medium">Sentry DSN</p>
+      <p className="text-xs text-muted-foreground">
+        配置后错误/事件将上报到你的 Sentry 项目，自动替换默认 reporter
+      </p>
+      <div className="flex items-center gap-2">
+        <input
+          type="text"
+          placeholder="https://xxx@o123.ingest.sentry.io/456"
+          value={dsn}
+          onChange={(e) => setLocalDsn(e.target.value)}
+          className="flex h-9 flex-1 rounded-md border border-input bg-background px-3 font-mono text-xs outline-none focus:border-primary"
+        />
+        <button
+          onClick={handleSave}
+          className="inline-flex h-9 shrink-0 items-center rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+        >
+          保存
+        </button>
+      </div>
+      {dsn && (
+        <p className="text-xs text-green-600">已配置 — 上报将发送到 Sentry</p>
+      )}
     </div>
   );
 }

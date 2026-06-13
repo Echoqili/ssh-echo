@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Routes, Route, Navigate } from "react-router-dom";
 import { Toaster } from "sonner";
 import { Layout } from "@/components/Layout/Layout";
@@ -12,11 +12,13 @@ import { GlobalCommandPalette } from "@/components/CommandPalette/GlobalCommandP
 import { ErrorBoundary } from "@/components/ErrorBoundary/ErrorBoundary";
 import { useThemeStore } from "@/stores/themeStore";
 import { useI18n } from "@/i18n";
-import { reportEvent } from "@/lib/telemetry";
+import { reportEvent, getSentryDsn, initSentry } from "@/lib/telemetry";
 
 export default function App() {
   const { theme } = useThemeStore();
   const { i18n } = useI18n();
+  const [showSplash, setShowSplash] = useState(true);
+  const [splashFading, setSplashFading] = useState(false);
 
   // 应用主题
   useEffect(() => {
@@ -39,6 +41,10 @@ export default function App() {
 
   // 启动性能埋点
   useEffect(() => {
+    // 自动初始化已保存的 Sentry DSN
+    const savedDsn = getSentryDsn();
+    if (savedDsn) initSentry(savedDsn);
+
     const nav = performance.getEntriesByType("navigation")[0] as
       | PerformanceNavigationTiming
       | undefined;
@@ -48,8 +54,35 @@ export default function App() {
     });
   }, []);
 
+  // Splash 淡出
+  useEffect(() => {
+    const fadeTimer = setTimeout(() => setSplashFading(true), 800);
+    const removeTimer = setTimeout(() => setShowSplash(false), 1200);
+    return () => {
+      clearTimeout(fadeTimer);
+      clearTimeout(removeTimer);
+    };
+  }, []);
+
   return (
     <ErrorBoundary>
+      {showSplash && (
+        <div
+          className={`fixed inset-0 z-[9999] flex flex-col items-center justify-center bg-background transition-opacity duration-400 ${
+            splashFading ? "opacity-0" : "opacity-100"
+          }`}
+        >
+          <div className="mb-4 text-4xl font-bold tracking-tight">
+            <span className="bg-gradient-to-br from-foreground to-muted-foreground bg-clip-text text-transparent">
+              SSH ECHO
+            </span>
+          </div>
+          <div className="h-1 w-32 overflow-hidden rounded-full bg-muted">
+            <div className="h-full animate-pulse rounded-full bg-primary" style={{ width: "60%" }} />
+          </div>
+          <p className="mt-3 text-xs text-muted-foreground">Loading...</p>
+        </div>
+      )}
       <Routes>
         <Route path="/" element={<Layout />}>
           <Route index element={<HomePage />} />

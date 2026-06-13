@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
@@ -20,6 +20,7 @@ import { sshApi, type SshConnectConfig } from "@/lib/tauri";
 import { uuid } from "@/lib/utils";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
+import { Skeleton } from "@/components/Skeleton/Skeleton";
 
 /**
  * 首页 - 极简风格
@@ -35,6 +36,13 @@ export function HomePage() {
   const { sessions, addSession, removeSession } = useSessionStore();
   const [open, setOpen] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [loading, setLoading] = useState(true);
+
+  // 首次加载 Skeleton 展示（store 同步读取，短延迟让用户感知加载态）
+  useEffect(() => {
+    const t = setTimeout(() => setLoading(false), 600);
+    return () => clearTimeout(t);
+  }, []);
 
   // 表单状态
   const [form, setForm] = useState<SshConnectConfig>({
@@ -166,7 +174,17 @@ export function HomePage() {
             <span>{t("home.recentConnections")}</span>
             <span className="text-muted-foreground">({recent.length})</span>
           </div>
-          {recent.length === 0 ? (
+          {loading ? (
+            <div
+              className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3"
+              role="list"
+              aria-label="加载中"
+            >
+              {Array.from({ length: 3 }).map((_, i) => (
+                <Skeleton key={i} variant="card" />
+              ))}
+            </div>
+          ) : recent.length === 0 ? (
             <EmptyState />
           ) : (
             <div

@@ -93,4 +93,34 @@ describe("telemetry", () => {
     expect((ctx.nested as Record<string, unknown>).api_key).toBe("[redacted]");
     expect((ctx.nested as Record<string, unknown>).safe).toBe("ok");
   });
+
+  it("同 message 错误 1 分钟内仅上报 1 次", () => {
+    const reporter: Reporter = {
+      captureException: vi.fn(),
+      captureEvent: vi.fn(),
+    };
+    setReporter(reporter);
+    setEnabled(true);
+
+    const err = new Error("throttle-me");
+    reportError(err);
+    reportError(err);
+    reportError(err);
+
+    expect(reporter.captureException).toHaveBeenCalledOnce();
+  });
+
+  it("不同 message 的错误各自独立上报", () => {
+    const reporter: Reporter = {
+      captureException: vi.fn(),
+      captureEvent: vi.fn(),
+    };
+    setReporter(reporter);
+    setEnabled(true);
+
+    reportError(new Error("err-a"));
+    reportError(new Error("err-b"));
+
+    expect(reporter.captureException).toHaveBeenCalledTimes(2);
+  });
 });
