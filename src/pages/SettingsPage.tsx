@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
-import { ArrowLeft, Sun, Moon, Monitor, Languages, Terminal, Shield } from "lucide-react";
+import { ArrowLeft, Sun, Moon, Monitor, Languages, Terminal, Shield, Activity } from "lucide-react";
 import { useThemeStore, type Theme } from "@/stores/themeStore";
 import { cn } from "@/lib/utils";
+import { isEnabled, setEnabled } from "@/lib/telemetry";
 
 /**
  * 设置页 - 极简分栏
@@ -133,8 +134,20 @@ export function SettingsPage() {
                 <Row label="密钥派生" value="Argon2id" />
                 <Row label="本地存储" value="~/.local/share/sshlicco/" />
                 <Row label="系统密钥库" value="已启用" success />
-                <Row label="遥测" value="零" success />
               </div>
+            </Section>
+          )}
+
+          {section === "security" && (
+            <Section
+              title={
+                <span className="flex items-center gap-2">
+                  <Activity className="h-4 w-4" />
+                  遥测（Telemetry）
+                </span>
+              }
+            >
+              <TelemetryToggle />
             </Section>
           )}
         </div>
@@ -143,11 +156,58 @@ export function SettingsPage() {
   );
 }
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
+function Section({ title, children }: { title: React.ReactNode; children: React.ReactNode }) {
   return (
     <div className="rounded-lg border bg-card p-4">
       <h3 className="mb-3 text-sm font-medium">{title}</h3>
       {children}
+    </div>
+  );
+}
+
+/** Telemetry 开关 — 暴露 telemetry 模块的 setEnabled 状态 */
+function TelemetryToggle() {
+  const [enabled, setLocalEnabled] = useState(isEnabled());
+
+  const handleToggle = (next: boolean) => {
+    setEnabled(next);
+    setLocalEnabled(next);
+  };
+
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center justify-between">
+        <div>
+          <p className="text-sm font-medium">启用错误/事件上报</p>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            关闭后所有 reporter 都不会触发，本地 console 输出也会停止
+          </p>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={enabled}
+          aria-label="切换遥测开关"
+          onClick={() => handleToggle(!enabled)}
+          className={cn(
+            "relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors",
+            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+            enabled ? "bg-primary" : "bg-input"
+          )}
+        >
+          <span
+            className={cn(
+              "pointer-events-none inline-block h-5 w-5 transform rounded-full bg-background shadow-lg ring-0 transition-transform",
+              enabled ? "translate-x-5" : "translate-x-0"
+            )}
+          />
+        </button>
+      </div>
+      <div className="rounded-md border border-dashed bg-muted/30 p-2 text-xs text-muted-foreground">
+        <p>状态：<span className="font-mono">{enabled ? "启用" : "禁用"}</span></p>
+        <p>存储：<span className="font-mono">localStorage["ssh-echo-telemetry"]</span></p>
+        <p>默认 reporter：<span className="font-mono">{import.meta.env.DEV ? "ConsoleReporter (dev)" : "NoopReporter (prod)"}</span></p>
+      </div>
     </div>
   );
 }

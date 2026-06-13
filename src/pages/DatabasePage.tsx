@@ -123,7 +123,7 @@ export function DatabasePage() {
   };
 
   /** 使用收藏 */
-  const useSavedQuery = (id: string) => {
+  const loadSavedQuery = (id: string) => {
     const q = savedQueries.find((x) => x.id === id);
     if (!q) return;
     setSql(q.sql);
@@ -742,7 +742,7 @@ export function DatabasePage() {
         {showSaved && (
           <SavedPanel
             queries={visibleSaved}
-            onPick={(q) => useSavedQuery(q.id)}
+            onPick={(q) => loadSavedQuery(q.id)}
             onDelete={(q) => {
               if (confirm(`删除收藏「${q.name}」?`)) removeSaved(q.id);
             }}

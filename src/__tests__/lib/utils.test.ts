@@ -7,7 +7,8 @@ describe("cn", () => {
   });
 
   it("处理条件 class", () => {
-    expect(cn("base", false && "x", "y")).toBe("base y");
+    const cond = false;
+    expect(cn("base", cond && "x", "y")).toBe("base y");
   });
 
   it("去重 Tailwind 冲突类", () => {
