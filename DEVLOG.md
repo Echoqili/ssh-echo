@@ -470,18 +470,95 @@ openspec/
 
 ### 13.2 📅 2026-06-13 — v0.7 迭代
 
-**今日完成：**
+**commit**: `05662b4` — `v0.7: Sentry adapter + Splash screen + Playwright E2E + error throttle + HomePage Skeleton`
 
-| # | 任务 | 产出 |
-|---|------|------|
-| 1 | **HomePage Skeleton 加载态** | [HomePage.tsx](file:///d:/pyworkplace/ssh-echo/src/pages/HomePage.tsx) — loading 状态 + 3 张 Skeleton card 占位，600ms 后切换真实数据 |
-| 2 | **telemetry 错误限流** | [telemetry.ts](file:///d:/pyworkplace/ssh-echo/src/lib/telemetry.ts) — `errorThrottleMap` + `ERROR_THROTTLE_MS=60s`，同 message 1 分钟内仅上报 1 次 |
-| 3 | **限流单元测试** | [telemetry-toggle.test.ts](file:///d:/pyworkplace/ssh-echo/src/__tests__/lib/telemetry-toggle.test.ts) — 新增 2 用例（同 message 去重 + 不同 message 独立上报），总计 7 用例 |
-| 4 | **Sentry 适配器** | [telemetry.ts](file:///d:/pyworkplace/ssh-echo/src/lib/telemetry.ts) — `SentryReporter` 类 + `initSentry` / `setSentryDsn` / `getSentryDsn`，设置页 DSN 配置 UI，App 启动自动初始化 |
-| 5 | **启动画面 Splash** | [App.tsx](file:///d:/pyworkplace/ssh-echo/src/App.tsx) — 渐变文字 logo + 进度条，800ms 淡出，1200ms 移除 |
-| 6 | **Playwright E2E** | [playwright.config.ts](file:///d:/pyworkplace/ssh-echo/playwright.config.ts) + [e2e/happy-path.spec.ts](file:///d:/pyworkplace/ssh-echo/e2e/happy-path.spec.ts) — 3 个测试（首页加载 / 设置页导航 / 遥测区域可见） |
+**验证**：`type-check ✅` · `lint ✅` · `test:unit 36/36 ✅` · `push ✅`
 
-**验证**：`type-check ✅` · `lint ✅` · `test:unit 36/36 ✅`
+#### 13.2.1 HomePage Skeleton 加载态
+
+**文件**：[HomePage.tsx](file:///d:/pyworkplace/ssh-echo/src/pages/HomePage.tsx)
+
+- 新增 `loading` 状态（默认 `true`），`useEffect` 600ms 后置 `false`
+- 加载中：3 张 `<Skeleton variant="card" />` 占位，复用 [Skeleton.tsx](file:///d:/pyworkplace/ssh-echo/src/components/Skeleton/Skeleton.tsx) 的 card variant
+- 三态渲染：`loading → Skeleton` / `!loading && empty → EmptyState` / `!loading && has data → SessionCard grid`
+- 新增 `useEffect` import
+
+#### 13.2.2 Telemetry 错误限流
+
+**文件**：[telemetry.ts](file:///d:/pyworkplace/ssh-echo/src/lib/telemetry.ts)
+
+- `reportError()` 新增 `errorThrottleMap: Map<string, number>` 限流逻辑
+- `ERROR_THROTTLE_MS = 60_000`（1 分钟），同一 `err.message` 在窗口内仅上报 1 次
+- 限流在 `enabled` 检查之后、`sanitize` 之前执行，避免无效清洗开销
+
+**测试**：[telemetry-toggle.test.ts](file:///d:/pyworkplace/ssh-echo/src/__tests__/lib/telemetry-toggle.test.ts) 新增 2 用例：
+- 同 message 错误连续 3 次调用 → `captureException` 仅触发 1 次
+- 不同 message 错误各自独立上报 → `captureException` 触发 2 次
+
+#### 13.2.3 Sentry 适配器
+
+**文件**：[telemetry.ts](file:///d:/pyworkplace/ssh-echo/src/lib/telemetry.ts)
+
+- 新增 `import * as Sentry from "@sentry/react"`（依赖 `@sentry/react@10.57.0`）
+- `SentryReporter` 类：实现 `Reporter` 接口，`captureException` → `Sentry.captureException(err, { extra: context })`，`captureEvent` → `Sentry.captureEvent({ message, extra: data })`
+- `initSentry(dsn)`：调用 `Sentry.init()` 配置 DSN + `browserTracingIntegration()` + `tracesSampleRate: 0.1` + release 版本号，注册 SentryReporter 为当前 reporter，`sentryInitialized` 防重复初始化
+- `setSentryDsn(dsn)`：保存 DSN 到 `localStorage["ssh-echo-sentry-dsn"]` 并调用 `initSentry`
+- `getSentryDsn()`：读取已保存的 DSN
+
+**设置页 UI**：[SettingsPage.tsx](file:///d:/pyworkplace/ssh-echo/src/pages/SettingsPage.tsx)
+
+- 新增 `SentryConfig` 组件，位于遥测开关下方（`border-t` 分隔）
+- DSN 输入框（font-mono + placeholder）+ 保存按钮
+- 已配置时显示绿色提示文字
+
+**App 自动初始化**：[App.tsx](file:///d:/pyworkplace/ssh-echo/src/App.tsx)
+
+- 启动 `useEffect` 中调用 `getSentryDsn()`，若非空则 `initSentry(savedDsn)`
+- 用户配置 DSN 后重启应用自动恢复 Sentry 上报
+
+#### 13.2.4 启动画面 Splash
+
+**文件**：[App.tsx](file:///d:/pyworkplace/ssh-echo/src/App.tsx)
+
+- `showSplash` / `splashFading` 两个状态控制
+- Splash 层：`fixed inset-0 z-[9999]`，居中显示渐变文字 "SSH ECHO" + `animate-pulse` 进度条 + "Loading..." 文字
+- 时间线：800ms → `splashFading=true`（opacity 过渡 400ms），1200ms → `showSplash=false`（DOM 移除）
+- 背景色跟随 `bg-background`，适配亮/暗主题
+
+#### 13.2.5 Playwright E2E
+
+**配置**：[playwright.config.ts](file:///d:/pyworkplace/ssh-echo/playwright.config.ts)
+
+- `testDir: "./e2e"`，`baseURL: http://localhost:1420`（Vite dev server）
+- `webServer: { command: "pnpm dev", port: 1420, reuseExistingServer: true }`
+- 仅 chromium 项目，`trace: "on-first-retry"`
+
+**测试**：[e2e/happy-path.spec.ts](file:///d:/pyworkplace/ssh-echo/e2e/happy-path.spec.ts) — 3 个测试
+
+| 测试 | 验证内容 |
+|------|----------|
+| 首页加载并显示标题 | 页面包含 "SSH ECHO" 文字 + "新建连接" 按钮可见 |
+| 导航到设置页 | 点击设置链接 → URL 匹配 `/settings` → 主题切换区可见 |
+| 设置页遥测区域可见 | 切换到安全分区 → 遥测 switch 可见 → Sentry DSN 输入框可见 |
+
+**脚本**：`package.json` 新增 `"test:e2e": "playwright test"`
+
+#### 13.2.6 变更统计
+
+| 文件 | 变更 |
+|------|------|
+| [telemetry.ts](file:///d:/pyworkplace/ssh-echo/src/lib/telemetry.ts) | +65 行（SentryReporter + 限流 + DSN 管理） |
+| [App.tsx](file:///d:/pyworkplace/ssh-echo/src/App.tsx) | +37 行（Splash + Sentry 自动初始化） |
+| [SettingsPage.tsx](file:///d:/pyworkplace/ssh-echo/src/pages/SettingsPage.tsx) | +39 行（SentryConfig 组件） |
+| [HomePage.tsx](file:///d:/pyworkplace/ssh-echo/src/pages/HomePage.tsx) | +22 行（Skeleton 加载态） |
+| [telemetry-toggle.test.ts](file:///d:/pyworkplace/ssh-echo/src/__tests__/lib/telemetry-toggle.test.ts) | +30 行（2 个限流测试） |
+| [playwright.config.ts](file:///d:/pyworkplace/ssh-echo/playwright.config.ts) | 新文件 |
+| [e2e/happy-path.spec.ts](file:///d:/pyworkplace/ssh-echo/e2e/happy-path.spec.ts) | 新文件 |
+| [package.json](file:///d:/pyworkplace/ssh-echo/package.json) | +2 行（@sentry/react + test:e2e） |
+| [pnpm-lock.yaml](file:///d:/pyworkplace/ssh-echo/pnpm-lock.yaml) | +105 行 |
+| [DEVLOG.md](file:///d:/pyworkplace/ssh-echo/DEVLOG.md) | 更新 |
+
+**总计**：10 files, +380 / -42
 
 ---
 

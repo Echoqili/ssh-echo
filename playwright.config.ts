@@ -15,7 +15,7 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: "pnpm dev",
+    command: "node ./node_modules/vite/bin/vite.js --host 127.0.0.1 --port 1420",
     port: 1420,
     reuseExistingServer: true,
   },

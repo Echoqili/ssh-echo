@@ -86,3 +86,6 @@ downloads/
 # Local lockfile (project uses pnpm-lock.yaml)
 package-lock.json
 
+# Playwright test results
+test-results/
+

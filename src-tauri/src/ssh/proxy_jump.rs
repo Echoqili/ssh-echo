@@ -21,7 +21,7 @@ use russh::client::Config;
 use russh::keys::{PrivateKeyWithHashAlg, decode_secret_key};
 use crate::{Error, Result};
 
-use super::client::{ClientHandler, SshClient};
+use super::client::{authenticate_with_agent, ClientHandler, SshClient};
 use super::HostConfig;
 
 /// 通过跳板机连接到目标
@@ -105,6 +105,7 @@ async fn hop_through(
             let key_with_alg = PrivateKeyWithHashAlg::new(Arc::new(key), None);
             new_handle.authenticate_publickey(&next.user, key_with_alg).await?
         }
+        "agent" => authenticate_with_agent(&mut new_handle, &next.user).await?,
         _ => {
             return Err(Error::SshAuth(format!(
                 "Unsupported auth method: {}",
@@ -190,7 +191,7 @@ impl JumpSpec {
             host: self.host.clone(),
             port: self.port,
             user: self.user.clone(),
-            auth_method: "publickey".to_string(),
+            auth_method: "agent".to_string(),
             password: None,
             identity_file: None,
             identity_passphrase: None,
@@ -227,5 +228,14 @@ mod tests {
     fn test_parse_none() {
         let jumps = parse_proxy_jump("none");
         assert!(jumps.is_empty());
+    }
+
+    #[test]
+    fn test_jump_spec_defaults_to_agent_auth() {
+        let jump = JumpSpec::parse("user@jump.example.com:2222").unwrap();
+        let config = jump.to_host_config();
+
+        assert_eq!(config.auth_method, "agent");
+        assert_eq!(config.identity_file, None);
     }
 }

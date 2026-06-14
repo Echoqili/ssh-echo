@@ -7,12 +7,13 @@ import { TerminalPage } from "@/pages/TerminalPage";
 import { SftpPage } from "@/pages/SftpPage";
 import { DatabasePage } from "@/pages/DatabasePage";
 import { DockerPage } from "@/pages/DockerPage";
+import { AuditPage } from "@/pages/AuditPage";
 import { SettingsPage } from "@/pages/SettingsPage";
 import { GlobalCommandPalette } from "@/components/CommandPalette/GlobalCommandPalette";
 import { ErrorBoundary } from "@/components/ErrorBoundary/ErrorBoundary";
 import { useThemeStore } from "@/stores/themeStore";
 import { useI18n } from "@/i18n";
-import { reportEvent, getSentryDsn, initSentry } from "@/lib/telemetry";
+import { reportEvent, getSentryDsn, initSentry, isEnabled } from "@/lib/telemetry";
 
 export default function App() {
   const { theme } = useThemeStore();
@@ -42,8 +43,10 @@ export default function App() {
   // 启动性能埋点
   useEffect(() => {
     // 自动初始化已保存的 Sentry DSN
-    const savedDsn = getSentryDsn();
-    if (savedDsn) initSentry(savedDsn);
+    if (isEnabled()) {
+      const savedDsn = getSentryDsn();
+      if (savedDsn) initSentry(savedDsn);
+    }
 
     const nav = performance.getEntriesByType("navigation")[0] as
       | PerformanceNavigationTiming
@@ -90,6 +93,7 @@ export default function App() {
           <Route path="sftp/:sessionId?" element={<SftpPage />} />
           <Route path="database/:connId?" element={<DatabasePage />} />
           <Route path="docker/:sessionId?" element={<DockerPage />} />
+          <Route path="audit" element={<AuditPage />} />
           <Route path="settings" element={<SettingsPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>

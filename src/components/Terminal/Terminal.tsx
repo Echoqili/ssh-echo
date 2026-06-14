@@ -17,7 +17,10 @@ interface TerminalProps {
   /**
    * 后端传入的输出
    */
-  writeOutput?: (writer: (data: string) => void) => () => void;
+  onInputWriterChange?: (
+    sessionId: string,
+    writer: ((data: string) => void) | null,
+  ) => void;
 }
 
 // ANSI 颜色常量
@@ -47,7 +50,7 @@ const ERASE_LINE = "\x1b[2K";
 export function Terminal({
   sessionId,
   onCommand,
-  writeOutput,
+  onInputWriterChange,
 }: TerminalProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<XTerm | null>(null);
@@ -61,38 +64,43 @@ export function Terminal({
   const { searchHistory } = useCommandStore();
 
   // 启动 PTY Shell
-  const startShell = useCallback(async (term: XTerm, fitAddon: FitAddon) => {
-    if (shellStarted.current) return;
+  const startShell = useCallback(
+    async (term: XTerm, fitAddon: FitAddon) => {
+      if (shellStarted.current) return;
 
-    try {
-      const dims = fitAddon.proposeDimensions();
-      if (dims) {
-        await sshApi.startShell(sessionId, dims.cols, dims.rows);
-        shellStarted.current = true;
+      try {
+        const dims = fitAddon.proposeDimensions();
+        if (dims) {
+          await sshApi.startShell(sessionId, dims.cols, dims.rows);
+          shellStarted.current = true;
 
-        // 监听 SSH 输出事件
-        const unlisten = await listen<{ sessionId: string; data: string }>(
-          "ssh://output",
-          (event) => {
-            if (event.payload.sessionId === sessionId) {
-              term.write(event.payload.data);
-            }
-          }
-        );
-        unlistenRef.current = unlisten;
+          // 监听 SSH 输出事件
+          const unlisten = await listen<{ sessionId: string; data: string }>(
+            "ssh://output",
+            (event) => {
+              if (event.payload.sessionId === sessionId) {
+                term.write(event.payload.data);
+              }
+            },
+          );
+          unlistenRef.current = unlisten;
+        }
+      } catch (err) {
+        console.error("Failed to start shell:", err);
+        term.writeln(`\x1b[1;31mError: Failed to start shell - ${err}\x1b[0m`);
       }
-    } catch (err) {
-      console.error("Failed to start shell:", err);
-      term.writeln(`\x1b[1;31mError: Failed to start shell - ${err}\x1b[0m`);
-    }
-  }, [sessionId]);
+    },
+    [sessionId],
+  );
 
   // 初始化终端
   useEffect(() => {
     if (!containerRef.current) return;
 
-    const isDark = theme === "dark" || (theme === "auto" &&
-      window.matchMedia("(prefers-color-scheme: dark)").matches);
+    const isDark =
+      theme === "dark" ||
+      (theme === "auto" &&
+        window.matchMedia("(prefers-color-scheme: dark)").matches);
 
     const term = new XTerm({
       fontFamily: '"JetBrains Mono", "Cascadia Code", "Fira Code", monospace',
@@ -132,7 +140,9 @@ export function Terminal({
     term.writeln("\x1b[1;36m |____/|_| |_|\\____|_____\\___/|____/ \x1b[0m");
     term.writeln("");
     term.writeln("\x1b[90m  Lightweight SSH Desktop Client  v0.1.0\x1b[0m");
-    term.writeln("\x1b[90m  Zero OpenSSL · Zero Telemetry · MIT License\x1b[0m");
+    term.writeln(
+      "\x1b[90m  Zero OpenSSL · Zero Telemetry · MIT License\x1b[0m",
+    );
     term.writeln("");
     term.writeln("\x1b[90m  ⌨  快捷键：Tab 补全 · ↑↓ 历史 · → 接受提示\x1b[0m");
     term.writeln("");
@@ -143,6 +153,19 @@ export function Terminal({
     // ====== 内联 ghost-text 提示 ======
 
     // 清除当前提示
+    const sendToShell = (data: string) => {
+      if (shellStarted.current) {
+        sshApi.writeShell(sessionId, data).catch(console.error);
+      }
+    };
+
+    const isPrintableText = (data: string) =>
+      data.length > 0 &&
+      Array.from(data).every((char) => {
+        const code = char.charCodeAt(0);
+        return code >= 32 && code !== 127;
+      });
+
     const clearGhost = () => {
       if (ghostVisible.current) {
         term.write(`${CURSOR_SAVE}${ERASE_LINE}${CURSOR_RESTORE}`);
@@ -178,10 +201,22 @@ export function Terminal({
       clearGhost();
       // 写入剩余部分
       const rest = sug.text.slice(commandBuffer.current.length);
-      term.write(rest);
+      sendToShell(rest);
       commandBuffer.current = sug.text;
       cursorPos.current = commandBuffer.current.length;
       return true;
+    };
+
+    const insertInput = (data: string) => {
+      if (!data) return;
+      clearGhost();
+      sendToShell(data);
+
+      if (isPrintableText(data)) {
+        commandBuffer.current += data;
+        cursorPos.current = commandBuffer.current.length;
+        showGhost();
+      }
     };
 
     // 监听窗口大小
@@ -192,7 +227,9 @@ export function Terminal({
         if (shellStarted.current) {
           const dims = fitAddon.proposeDimensions();
           if (dims) {
-            sshApi.resizeShell(sessionId, dims.cols, dims.rows).catch(console.error);
+            sshApi
+              .resizeShell(sessionId, dims.cols, dims.rows)
+              .catch(console.error);
           }
         }
       } catch {}
@@ -204,13 +241,10 @@ export function Terminal({
       const code = data.charCodeAt(0);
 
       // 发送用户输入到 SSH Shell
-      if (shellStarted.current) {
-        sshApi.writeShell(sessionId, data).catch(console.error);
-      }
-
       if (code === 13) {
         // Enter
         clearGhost();
+        sendToShell(data);
         const cmd = commandBuffer.current.trim();
         if (cmd && onCommand) {
           onCommand(cmd);
@@ -219,6 +253,7 @@ export function Terminal({
         cursorPos.current = 0;
       } else if (code === 127) {
         // Backspace
+        sendToShell(data);
         if (commandBuffer.current.length > 0 && cursorPos.current > 0) {
           clearGhost();
           commandBuffer.current = commandBuffer.current.slice(0, -1);
@@ -227,19 +262,21 @@ export function Terminal({
         }
       } else if (code === 27) {
         // ESC sequences
-        if (data === "\x1b[A") {
+        if (data !== "\x1b[C") {
+          sendToShell(data);
           // Up arrow - 历史前一条
           // TODO: 接入历史导航
-        } else if (data === "\x1b[B") {
-          // Down arrow
-        } else if (data === "\x1b[C") {
+        } else {
           // Right arrow - 优先接受提示
           if (acceptGhost()) {
             return;
           }
+          sendToShell(data);
+          /*
           // 否则普通右移（无操作，因为我们不维护多光标）
         } else if (data === "\x1b[D") {
           // Left arrow
+          */
         }
       } else if (code === 9) {
         // Tab - 接受提示
@@ -251,31 +288,36 @@ export function Terminal({
           detail: { query: commandBuffer.current },
         });
         window.dispatchEvent(event);
-      } else if (code >= 32 && code < 127) {
+      } else if (isPrintableText(data)) {
         // Printable characters
-        clearGhost();
-        commandBuffer.current += data;
-        cursorPos.current++;
-        showGhost();
+        insertInput(data);
+      } else {
+        sendToShell(data);
       }
     });
 
     // 订阅后端输出（兼容旧模式）
-    let unsubscribe: (() => void) | undefined;
-    if (writeOutput) {
-      unsubscribe = writeOutput((data) => term.write(data));
-    }
+    onInputWriterChange?.(sessionId, insertInput);
+
+    onInputWriterChange?.(sessionId, insertInput);
 
     return () => {
+      onInputWriterChange?.(sessionId, null);
       resizeObserver.disconnect();
       dataHandler.dispose();
-      unsubscribe?.();
       unlistenRef.current?.();
       term.dispose();
       termRef.current = null;
       shellStarted.current = false;
     };
-  }, [sessionId, theme, onCommand, writeOutput, searchHistory, startShell]);
+  }, [
+    sessionId,
+    theme,
+    onCommand,
+    onInputWriterChange,
+    searchHistory,
+    startShell,
+  ]);
 
   return (
     <div

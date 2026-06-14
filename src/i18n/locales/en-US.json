@@ -5,6 +5,7 @@
     "sftp": "Files",
     "database": "Database",
     "docker": "Docker",
+    "audit": "Audit",
     "settings": "Settings"
   },
   "home": {

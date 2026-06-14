@@ -6,20 +6,26 @@
 [![CI](https://github.com/Echoqili/ssh-echo/actions/workflows/ci.yml/badge.svg)](https://github.com/Echoqili/ssh-echo/actions)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
 
-Built with **Tauri 2** (Rust) + **React 19** + **TypeScript 5**. No Electron, no telemetry, no bloat.
+Built with **Tauri 2** (Rust) + **React 19** + **TypeScript 5**. No Electron, telemetry off by default, no bloat.
 
 ## ✨ Features
 
-- 🚀 **Native performance** — 30 MB binary, < 200 ms cold start
-- 🔐 **Secure** — TOFU host key verification, password in-memory only, audit log
-- 🖥️ **Full PTY shell** — xterm.js with search, web links, webgl
-- 📁 **SFTP** — browse, edit, upload, download, delete
-- 🗄️ **Database** — MySQL/MariaDB client with SSH tunnel
-- 🐳 **Docker** — manage containers via SSH
-- ⌨️ **Power user** — `Cmd+K` command palette, SQL bookmarks, CSV/JSON export
+### Available now
+
+- 🚀 **Native desktop shell** — Tauri + xterm.js, no Electron runtime
+- 🔐 **Secure SSH baseline** — password, public key, and SSH agent auth with TOFU host key verification
+- 🖥️ **Full PTY shell** — xterm.js with search, web links, and WebGL rendering
+- 📁 **SFTP files** — remote browsing, mkdir/delete, upload/download, and remote text editing
+- 🗄️ **Database** — MySQL/MariaDB-compatible client with optional SSH tunnel and cancellable SQL execution
+- 🧾 **Audit & recordings** — structured SSH/SFTP/database activity log plus terminal recording playback, deletion, JSON/asciicast export
+- ⌨️ **Power user tools** — `Cmd+K` command palette, SQL bookmarks, CSV/JSON export
 - 🌍 **i18n** — Chinese & English
-- 🔌 **MCP server** — built-in Model Context Protocol for AI agents
-- 📦 **Zero telemetry** — your data never leaves your machine
+- 📦 **Telemetry off by default** — optional Sentry reporting only runs after opt-in
+
+### In progress
+
+- Docker management via SSH
+- MCP server integration for AI agents
 
 ## 📥 Install
 
@@ -48,7 +54,7 @@ pnpm tauri:build    # Production build
 2. Click **+** on the home page to add a new connection
 3. Enter host, port, username, and auth method (password / key / agent)
 4. Click **Connect** → you land in a full PTY shell
-5. From the home page, click the **SFTP** / **Database** / **Docker** action buttons on any session card to jump to that function
+5. From the home page, click the **Terminal** / **SFTP** / **Database** action buttons on any session card to jump to that function
 
 ### Keyboard shortcuts
 
@@ -56,7 +62,7 @@ pnpm tauri:build    # Production build
 |----------|--------|
 | `Cmd/Ctrl + K` | Open command palette |
 | `Cmd/Ctrl + Enter` | Run SQL (in database editor) |
-| `Cmd/Ctrl + S` | Save file (SFTP editor) |
+| `Cmd/Ctrl + S` | Save current SFTP file |
 | `Esc` | Close dialog / palette |
 
 ## 🏗 Architecture
@@ -71,9 +77,9 @@ pnpm tauri:build    # Production build
 ┌────────────────▼────────────────────────────────┐
 │  Rust Backend (Tauri 2 + Tokio)                 │  ← Logic layer
 │  - russh: SSH client + SFTP subsystem           │
-│  - sqlx: MySQL/MariaDB + connection pool        │
-│  - rmcp: MCP server (SSE transport)             │
-│  - rusqlite: SQL history                        │
+│  - sqlx: MySQL/MariaDB-compatible connection    │
+│  - MCP / Docker / monitor modules in progress   │
+│  - SQL history and saved-query stores           │
 │  - russh::Channel: port forwarding              │
 └─────────────────────────────────────────────────┘
 ```
@@ -93,10 +99,10 @@ ssh-echo/
 │   ├── ssh/               # SSH client + session + history
 │   ├── sftp/              # SFTP commands
 │   ├── db/                # Database + tunnel + history
-│   ├── docker/            # Docker exec
+│   ├── docker/            # Docker module (in progress)
 │   ├── tunnel/            # Port forwarding
-│   ├── mcp/               # MCP server
-│   ├── monitor/           # Process monitor
+│   ├── mcp/               # MCP module (in progress)
+│   ├── monitor/           # Process monitor module
 │   └── ...
 ├── openspec/              # OpenSpec spec-driven development
 │   ├── specs/             # Stable capability specs

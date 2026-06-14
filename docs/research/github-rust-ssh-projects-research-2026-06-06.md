@@ -39,10 +39,10 @@
 | **技术栈** | Tauri 2.x + Rust + React 19 + xterm.js |
 | **SSH 库** | russh（纯 Rust，零 OpenSSL 依赖） |
 | **定位** | 全平台一体化运维桌面客户端 |
-| **核心功能** | SSH 终端(多标签/分屏)、数据库管理(MySQL/PostgreSQL/Redis/MongoDB via SSH 隧道)、Docker/K8s 容器管理、SFTP 文件管理、MCP 生态联动、AI 助手 |
+| **核心功能** | 当前可用：SSH 终端、密码/公钥/SSH Agent 认证、覆盖 SSH/SFTP/数据库的结构化活动日志、手动终端录制/回放/删除/JSON 与 asciicast 导出、SFTP 浏览/上传下载/远程文本编辑、MySQL/MariaDB 数据库连接（可走 SSH 隧道，支持查询取消）、凭据加密、TOFU known_hosts 持久化；路线图：Docker/K8s、MCP、AI 助手、更多数据库类型 |
 | **安装包大小** | 8-20 MB |
 | **许可** | MIT |
-| **当前状态** | 开发中（v0.1 脚手架完成） |
+| **当前状态** | 开发中（核心 SSH/数据库/SFTP 文件管理与文本编辑能力可用，SSH Agent 认证、结构化审计日志、终端录制回放/删除/asciicast 导出和 MySQL 查询取消已接入；容器/MCP/AI 仍在路线图中） |
 
 **架构视图**：
 
@@ -50,16 +50,16 @@
 ssh-echo/
 ├── src-tauri/          # Rust 后端（Tauri 2.x）
 │   ├── ssh/            # russh SSH 核心
-│   ├── sftp/           # SFTP 文件管理
+│   ├── sftp/           # SFTP 浏览与后端读写命令
 │   ├── db/             # 数据库连接
 │   ├── tunnel/         # SSH 隧道
-│   ├── docker/         # 容器管理
-│   ├── mcp/            # MCP 服务
+│   ├── docker/         # 容器管理（进行中）
+│   ├── mcp/            # MCP 服务（进行中）
 │   └── crypto/         # 加密模块
 ├── src/                # React 前端
 │   ├── Terminal/       # xterm.js 封装
-│   ├── SftpPanel/      # SFTP 双栏
-│   ├── DatabaseEditor/ # Monaco 编辑器
+│   ├── SftpPanel/      # SFTP 浏览/文本编辑界面
+│   ├── DatabaseEditor/ # 数据库编辑器
 │   └── ConnectionManager/
 └── package.json
 ```
@@ -99,7 +99,7 @@ Oryxis 是目前功能最完善、最成熟的纯 Rust SSH 客户端，也是 SS
 
 | 对比维度 | SSH Echo 优势 | Oryxis 优势 |
 |----------|--------------|-------------|
-| 功能覆盖 | 数据库 + 容器 + 终端 一体化 | P2P 同步更成熟 |
+| 功能覆盖 | 终端 + SFTP 文件管理/文本编辑 + 基础数据库一体化，容器/MCP/AI 在路线图中 | P2P 同步更成熟 |
 | 许可 | MIT（更宽松） | AGPL |
 | 安装包 | 8-20MB | 30-40MB |
 | 云集成 | 无 | AWS EC2/ECS |
@@ -462,10 +462,10 @@ PostgreSQL 专用，安装包极小（6MB），启动极快（< 1s）。ER 图�
 | 零 OpenSSL | **是** | 是 | 是 | 否 | 是 | 是 | 是 |
 | GUI/TUI | **GUI** | GUI | TUI | GUI | TUI | TUI | TUI |
 | 数据库管理 | **有** | 无 | 无 | 无 | 无 | 无 | 无 |
-| 容器管理 | **有** | 无 | 有 | 无 | 无 | 无 | 无 |
-| SFTP | 有 | 有 | 有 | 有 | 有 | 有 | 有 |
-| MCP 集成 | **有** | 有 | 有 | 无 | 无 | 无 | 无 |
-| AI 助手 | **有** | 有 | 无 | 无 | 无 | 无 | 无 |
+| 容器管理 | 进行中 | 无 | 有 | 无 | 无 | 无 | 无 |
+| SFTP | 浏览、上传/下载、文本编辑可用 | 有 | 有 | 有 | 有 | 有 | 有 |
+| MCP 集成 | 进行中 | 有 | 有 | 无 | 无 | 无 | 无 |
+| AI 助手 | 路线图 | 有 | 无 | 无 | 无 | 无 | 无 |
 | 云同步 | 计划中 | P2P (QUIC) | 16 云厂商 | 无 | 无 | 无 | 无 |
 | 端口转发 | 有 | 有 | 有 | 无 | 有 | 有 | 无 |
 | 跳板机 | 有 | 有 | 有 | 无 | 无 | 有 | 无 |
@@ -480,11 +480,11 @@ PostgreSQL 专用，安装包极小（6MB），启动极快（< 1s）。ER 图�
 | 维度 | SSH Echo | BaseMaster | DataZen | DBCrust | QueryDen | MQLens | VeloxDB |
 |------|----------|-----------|---------|---------|----------|--------|---------|
 | 架构 | **Tauri+React** | Tauri | Tauri+React | Tauri+CLI | Rust 桌面 | Tauri+React | Tauri |
-| 数据库类型 | **PG/MySQL/Redis/Mongo** | PG/MySQL/Maria/SQLite | PG/MySQL/SQLite/Redis | 6+种 + 文件 | 5种 | MongoDB | PostgreSQL |
+| 数据库类型 | **MySQL/MariaDB 当前可用；PG/Redis/Mongo 在路线图中** | PG/MySQL/Maria/SQLite | PG/MySQL/SQLite/Redis | 6+种 + 文件 | 5种 | MongoDB | PostgreSQL |
 | SSH 隧道 | **内置 (russh)** | 内置（多跳） | 内置 (russh) | 内置 | 内置 | 内置+SOCKS5 | 内置 |
 | SSH 终端 | **有** | 无 | 无 | 无 | 无 | 无 | 无 |
-| 容器管理 | **有 (Docker/K8s)** | 无 | 无 | Docker 发现 | 无 | 无 | 无 |
-| MCP 集成 | **有** | 有 | 无 | 无 | 无 | 无 | 无 |
+| 容器管理 | 进行中（Docker/K8s 路线图） | 无 | 无 | Docker 发现 | 无 | 无 | 无 |
+| MCP 集成 | 进行中 | 有 | 无 | 无 | 无 | 无 | 无 |
 | SQL 编辑器 | **Monaco Editor** | CodeMirror 6 | CodeMirror 6 | CodeMirror 6 | - | - | - |
 | EXPLAIN 可视化 | 无 | **有 (4种视图)** | 无 | 有 | 无 | 有 (聚合) | 无 |
 | 数据导入导出 | 基础 | **完整** | CSV/JSON | CSV/JSON | 无 | - | - |
@@ -503,7 +503,7 @@ PostgreSQL 专用，安装包极小（6MB），启动极快（< 1s）。ER 图�
 
 2. **Tauri 2 生态成熟**：Oryxis 使用 Iced（纯 Rust GUI），但 Tauri 在安装包大小（8-20MB vs 30-40MB）和开发效率上有明显优势，已成为 2025-2026 年桌面 SSH/数据库工具的主流选择。
 
-3. **MCP 协议成标配**：Oryxis、Purple、BaseMaster 和 SSH Echo 都支持 MCP。这是 2025-2026 年 SSH 工具生态的重要趋势。
+3. **MCP 协议成标配**：Oryxis、Purple、BaseMaster 已支持或正在围绕 MCP 设计扩展；SSH Echo 将 MCP 作为路线图能力，这是 2025-2026 年 SSH 工具生态的重要趋势。
 
 4. **数据库 + SSH 一体化**：纯 SSH 终端工具和纯数据库工具的界限正在模糊。SSH Echo 和 BaseMaster 都试图覆盖这两个领域。
 
@@ -513,7 +513,7 @@ PostgreSQL 专用，安装包极小（6MB），启动极快（< 1s）。ER 图�
 
 | 优势 | 说明 |
 |------|------|
-| **功能最全的一体化工具** | 唯一同时包含 SSH 终端 + 数据库管理 + 容器管理 + SFTP + MCP + AI 的开源项目 |
+| **一体化方向明确** | 当前已把 SSH 终端、SFTP 文件管理/文本编辑、数据库连接、可取消 SQL 执行和 SSH 隧道放在同一桌面客户端内；容器管理、MCP、AI 是后续路线图，而非当前完整能力 |
 | **最小安装包** | 8-20MB，远小于 Oryxis（30-40MB）和 BaseMaster（<100MB） |
 | **MIT 许可** | 比 Oryxis 的 AGPL 更宽松，更适合商业集成 |
 | **架构轻量** | Tauri + russh 双零 OpenSSL 依赖 |
@@ -527,17 +527,17 @@ PostgreSQL 专用，安装包极小（6MB），启动极快（< 1s）。ER 图�
 | 云提供商集成 | **Purple**（16 个）、**Oryxis**（AWS） | Echo 目前无云厂商同步能力 |
 | 数据库功能深度 | **BaseMaster**（克隆/转储/EXPLAIN/导入） | Echo 的数据库功能仍较基础 |
 | 插件子系统 | **Oryxis**（Ed25519 签名 + 按需下载 + 沙箱执行） | Echo 暂无插件体系 |
-| 主机密钥验证 | **Oryxis/BaseMaster**（TOFU + known_hosts 持久化） | Echo 需要确认方案 |
-| 会话录制 | **ESSH**（asciicast v2）、**Oryxis**（加密保险库） | Echo 尚未实现 |
+| 主机密钥验证 | **Oryxis/BaseMaster**（TOFU + known_hosts 持久化） | Echo 已实现 TOFU known_hosts 持久化；仍需补充主机密钥轮换、冲突提示和 UI 确认流程 |
+| 会话录制 | **ESSH**（asciicast v2）、**Oryxis**（加密保险库） | Echo 已有手动终端录制/回放、删除、JSON/asciicast 导出；后续仍需加密保管、脱敏和更细权限控制 |
 | 连接导入 | **BaseMaster**（DBeaver/Heidi/DataGrip/Navicat） | Echo 缺少从其他客户端迁移的能力 |
 | 远程监控 | **ESSH**（实时 htop 仪表盘） | Echo 的 monitor 模块尚未完善 |
-| 查询取消机制 | **BaseMaster**（服务端 KILL QUERY） | Echo 数据库查询需要安全中断机制 |
+| 查询取消机制 | **BaseMaster**（服务端 KILL QUERY） | Echo 已支持 MySQL `KILL QUERY` 取消；PostgreSQL/Redis/MongoDB 仍待随多数据库支持一起补齐 |
 
 ### 5.4 建议优先级
 
 基于调研结果，建议 SSH Echo 按以下优先级补强：
 
-1. **高优先级**：完善 SSH 核心体验（主机密钥验证、TOFU、多跳跳板机）— 这是基础体验
+1. **高优先级**：完善 SSH 核心体验（主机密钥 UI、密钥轮换/冲突处理、多跳跳板机）— 这是基础体验
 2. **高优先级**：深化数据库功能（EXPLAIN 可视化、连接导入、批量编辑）— 这是核心差异点
 3. **中优先级**：MCP 集成完善（参考 Oryxis 和 Purple 的实现方式）
 4. **中优先级**：远程监控仪表盘（参考 ESSH 的 htop 实现）

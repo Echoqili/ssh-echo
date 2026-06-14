@@ -16,10 +16,14 @@ pub mod history;
 pub mod autocomplete;
 pub mod known_hosts;
 pub mod proxy_jump;
+pub mod audit;
+pub mod recording;
 
 use std::sync::Arc;
+use std::time::Instant;
 use tokio::sync::RwLock;
 use tauri::{AppHandle, Manager, State};
+use serde_json::json;
 
 use crate::{Error, Result};
 
@@ -28,20 +32,29 @@ pub use session::{SshSession, SessionManager};
 pub use command::CommandResult;
 pub use config_parser::{SshConfig, HostConfig};
 pub use history::{CommandHistory, HistoryEntry};
+use audit::{AuditCategory, AuditFilter, AuditLog, AuditRecord, AuditStatus};
+use recording::{RecordingStore, TerminalRecording, TerminalRecordingSummary};
 
 /// 应用状态：会话 + 自动补全 + 历史
 pub struct SshState {
     pub sessions: Arc<SessionManager>,
     pub autocomplete: Arc<RwLock<autocomplete::AutocompleteEngine>>,
     pub history: Arc<RwLock<history::CommandHistory>>,
+    pub audit: Arc<AuditLog>,
+    pub recordings: Arc<RecordingStore>,
 }
 
 impl SshState {
     pub fn new() -> Self {
+        let sessions = Arc::new(SessionManager::new());
+        let recordings = sessions.recordings();
+
         Self {
-            sessions: Arc::new(SessionManager::new()),
+            sessions,
             autocomplete: Arc::new(RwLock::new(autocomplete::AutocompleteEngine::new())),
             history: Arc::new(RwLock::new(history::CommandHistory::new().unwrap_or_default())),
+            audit: Arc::new(AuditLog::new(500)),
+            recordings,
         }
     }
 }
@@ -65,21 +78,130 @@ pub fn register_commands(app: &AppHandle) -> Result<()> {
 
 // ============ Tauri Commands ============
 
+pub(crate) async fn record_audit(audit: &AuditLog, record: AuditRecord) {
+    if let Err(e) = audit.record(record).await {
+        log::warn!("Failed to write audit event: {}", e);
+    }
+}
+
 /// 连接 SSH
 #[tauri::command]
-pub async fn ssh_connect(
+pub fn ssh_connect(
     state: State<'_, SshState>,
     config: HostConfig,
 ) -> Result<String> {
-    let session = state.sessions.create(config).await?;
-    log::info!("✅ SSH connected: {}", session.id());
-    Ok(session.id().to_string())
+    tauri::async_runtime::block_on(async { ssh_connect_impl(&state, config).await })
+}
+
+async fn ssh_connect_impl(state: &SshState, config: HostConfig) -> Result<String> {
+    let started = Instant::now();
+    let host = config.host.clone();
+    let username = config.user.clone();
+    let port = config.port;
+    let auth_method = config.auth_method.clone();
+
+    record_audit(
+        &state.audit,
+        AuditRecord::new(
+            AuditCategory::Connection,
+            "connect",
+            AuditStatus::Started,
+            format!("Connecting to {}@{}:{}", username, host, port),
+        )
+        .host(host.clone())
+        .username(username.clone())
+        .details(json!({ "port": port, "authMethod": auth_method })),
+    )
+    .await;
+
+    match state.sessions.create(config).await {
+        Ok(session) => {
+            let session_id = session.id().to_string();
+            record_audit(
+                &state.audit,
+                AuditRecord::new(
+                    AuditCategory::Connection,
+                    "connect",
+                    AuditStatus::Success,
+                    format!("Connected to {}@{}:{}", username, host, port),
+                )
+                .session(session_id.clone())
+                .host(host)
+                .username(username)
+                .details(json!({ "port": port, "authMethod": auth_method }))
+                .duration_ms(started.elapsed().as_millis() as u64),
+            )
+            .await;
+            log::info!("✅ SSH connected: {}", session_id);
+            Ok(session_id)
+        }
+        Err(e) => {
+            let error = e.to_string();
+            record_audit(
+                &state.audit,
+                AuditRecord::new(
+                    AuditCategory::Connection,
+                    "connect",
+                    AuditStatus::Failure,
+                    format!("Failed to connect to {}@{}:{}", username, host, port),
+                )
+                .host(host)
+                .username(username)
+                .details(json!({
+                    "port": port,
+                    "authMethod": auth_method,
+                    "error": error,
+                }))
+                .duration_ms(started.elapsed().as_millis() as u64),
+            )
+            .await;
+            Err(e)
+        }
+    }
 }
 
 /// 断开 SSH
 #[tauri::command]
 pub async fn ssh_disconnect(state: State<'_, SshState>, session_id: String) -> Result<()> {
-    state.sessions.close(&session_id).await
+    let started = Instant::now();
+    let info = state.sessions.info(&session_id);
+
+    match state.sessions.close(&session_id).await {
+        Ok(()) => {
+            let mut record = AuditRecord::new(
+                AuditCategory::Connection,
+                "disconnect",
+                AuditStatus::Success,
+                "Disconnected SSH session",
+            )
+            .session(session_id)
+            .duration_ms(started.elapsed().as_millis() as u64);
+
+            if let Some(info) = info {
+                record = record.host(info.host).username(info.username);
+            }
+
+            record_audit(&state.audit, record).await;
+            Ok(())
+        }
+        Err(e) => {
+            let error = e.to_string();
+            record_audit(
+                &state.audit,
+                AuditRecord::new(
+                    AuditCategory::Connection,
+                    "disconnect",
+                    AuditStatus::Failure,
+                    "Failed to disconnect SSH session",
+                )
+                .session(session_id)
+                .details(json!({ "error": error }))
+                .duration_ms(started.elapsed().as_millis() as u64),
+            )
+            .await;
+            Err(e)
+        }
+    }
 }
 
 /// 执行命令（阻塞直到完成）
@@ -89,9 +211,53 @@ pub async fn ssh_execute(
     session_id: String,
     command: String,
 ) -> Result<CommandResult> {
+    let started = Instant::now();
+    let info = state.sessions.info(&session_id);
     let session = state.sessions.get(&session_id).await
         .ok_or_else(|| Error::SessionNotFound(session_id.clone()))?;
-    session.execute(&command).await
+    match session.execute(&command).await {
+        Ok(result) => {
+            let mut record = AuditRecord::new(
+                AuditCategory::Command,
+                "execute",
+                if result.exit_code == 0 {
+                    AuditStatus::Success
+                } else {
+                    AuditStatus::Failure
+                },
+                command.clone(),
+            )
+            .session(session_id)
+            .details(json!({ "exitCode": result.exit_code }))
+            .duration_ms(result.duration_ms);
+
+            if let Some(info) = info {
+                record = record.host(info.host).username(info.username);
+            }
+
+            record_audit(&state.audit, record).await;
+            Ok(result)
+        }
+        Err(e) => {
+            let error = e.to_string();
+            let mut record = AuditRecord::new(
+                AuditCategory::Command,
+                "execute",
+                AuditStatus::Failure,
+                command,
+            )
+            .session(session_id)
+            .details(json!({ "error": error }))
+            .duration_ms(started.elapsed().as_millis() as u64);
+
+            if let Some(info) = info {
+                record = record.host(info.host).username(info.username);
+            }
+
+            record_audit(&state.audit, record).await;
+            Err(e)
+        }
+    }
 }
 
 /// 启动 PTY Shell（实时数据流）
@@ -102,11 +268,50 @@ pub async fn ssh_start_shell(
     cols: u16,
     rows: u16,
 ) -> Result<()> {
+    let started = Instant::now();
+    let info = state.sessions.info(&session_id);
     let session = state.sessions.get(&session_id).await
         .ok_or_else(|| Error::SessionNotFound(session_id.clone()))?;
-    session.start_shell(cols, rows).await?;
-    log::info!("✅ PTY Shell started: {}", session_id);
-    Ok(())
+    match session.start_shell(cols, rows).await {
+        Ok(()) => {
+            let mut record = AuditRecord::new(
+                AuditCategory::Shell,
+                "start_shell",
+                AuditStatus::Success,
+                "PTY shell started",
+            )
+            .session(session_id.clone())
+            .details(json!({ "cols": cols, "rows": rows }))
+            .duration_ms(started.elapsed().as_millis() as u64);
+
+            if let Some(info) = info {
+                record = record.host(info.host).username(info.username);
+            }
+
+            record_audit(&state.audit, record).await;
+            log::info!("✅ PTY Shell started: {}", session_id);
+            Ok(())
+        }
+        Err(e) => {
+            let error = e.to_string();
+            let mut record = AuditRecord::new(
+                AuditCategory::Shell,
+                "start_shell",
+                AuditStatus::Failure,
+                "Failed to start PTY shell",
+            )
+            .session(session_id)
+            .details(json!({ "cols": cols, "rows": rows, "error": error }))
+            .duration_ms(started.elapsed().as_millis() as u64);
+
+            if let Some(info) = info {
+                record = record.host(info.host).username(info.username);
+            }
+
+            record_audit(&state.audit, record).await;
+            Err(e)
+        }
+    }
 }
 
 /// 向 PTY Shell 写入数据
@@ -163,9 +368,27 @@ pub async fn ssh_autocomplete(
 pub async fn ssh_record_command(
     state: State<'_, SshState>,
     command: String,
+    session_id: Option<String>,
 ) -> Result<()> {
     let mut engine = state.autocomplete.write().await;
     engine.record(&command);
+
+    let mut record = AuditRecord::new(
+        AuditCategory::Command,
+        "shell_command",
+        AuditStatus::Info,
+        command.clone(),
+    )
+    .details(json!({ "commandLength": command.chars().count() }));
+
+    if let Some(session_id) = session_id {
+        if let Some(info) = state.sessions.info(&session_id) {
+            record = record.host(info.host).username(info.username);
+        }
+        record = record.session(session_id);
+    }
+
+    record_audit(&state.audit, record).await;
     Ok(())
 }
 
@@ -186,6 +409,153 @@ pub async fn ssh_search_history(
         timestamp: chrono::Utc::now(),
         exit_code: 0,
     }).collect())
+}
+
+/// 列出结构化活动日志
+#[tauri::command]
+pub async fn ssh_audit_list(
+    state: State<'_, SshState>,
+    filter: Option<AuditFilter>,
+) -> Result<Vec<audit::AuditEvent>> {
+    Ok(state.audit.list(filter.unwrap_or_default()).await)
+}
+
+/// 清空结构化活动日志
+#[tauri::command]
+pub async fn ssh_audit_clear(state: State<'_, SshState>) -> Result<()> {
+    state.audit.clear().await
+}
+
+/// 开始终端录制
+#[tauri::command]
+pub async fn ssh_recording_start(
+    state: State<'_, SshState>,
+    session_id: String,
+) -> Result<TerminalRecordingSummary> {
+    let info = state
+        .sessions
+        .info(&session_id)
+        .ok_or_else(|| Error::SessionNotFound(session_id.clone()))?;
+
+    let summary = state
+        .recordings
+        .start(session_id.clone(), info.host.clone(), info.username.clone())
+        .await?;
+
+    record_audit(
+        &state.audit,
+        AuditRecord::new(
+            AuditCategory::Shell,
+            "recording_start",
+            AuditStatus::Success,
+            "Terminal recording started",
+        )
+        .session(session_id)
+        .host(info.host)
+        .username(info.username)
+        .details(json!({ "recordingId": summary.id })),
+    )
+    .await;
+
+    Ok(summary)
+}
+
+/// 停止终端录制
+#[tauri::command]
+pub async fn ssh_recording_stop(
+    state: State<'_, SshState>,
+    session_id: String,
+) -> Result<TerminalRecording> {
+    let recording = state.recordings.stop(&session_id).await?;
+
+    record_audit(
+        &state.audit,
+        AuditRecord::new(
+            AuditCategory::Shell,
+            "recording_stop",
+            AuditStatus::Success,
+            "Terminal recording stopped",
+        )
+        .session(session_id)
+        .host(recording.summary.host.clone())
+        .username(recording.summary.username.clone())
+        .details(json!({
+            "recordingId": recording.summary.id,
+            "frames": recording.summary.frame_count,
+            "bytes": recording.summary.bytes,
+        }))
+        .duration_ms(recording.summary.duration_ms),
+    )
+    .await;
+
+    Ok(recording)
+}
+
+/// 列出终端录制
+#[tauri::command]
+pub async fn ssh_recording_list(
+    state: State<'_, SshState>,
+) -> Result<Vec<TerminalRecordingSummary>> {
+    Ok(state.recordings.list().await)
+}
+
+/// 读取终端录制
+#[tauri::command]
+pub async fn ssh_recording_get(
+    state: State<'_, SshState>,
+    recording_id: String,
+) -> Result<TerminalRecording> {
+    state.recordings.get(&recording_id).await
+}
+
+/// 删除终端录制
+#[tauri::command]
+pub async fn ssh_recording_delete(
+    state: State<'_, SshState>,
+    recording_id: String,
+) -> Result<()> {
+    let recording = state.recordings.get(&recording_id).await?;
+    state.recordings.delete(&recording_id).await?;
+
+    record_audit(
+        &state.audit,
+        AuditRecord::new(
+            AuditCategory::Shell,
+            "recording_delete",
+            AuditStatus::Success,
+            "Terminal recording deleted",
+        )
+        .session(recording.summary.session_id)
+        .host(recording.summary.host)
+        .username(recording.summary.username)
+        .details(json!({ "recordingId": recording_id })),
+    )
+    .await;
+
+    Ok(())
+}
+
+/// 导出终端录制为 asciicast v2
+#[tauri::command]
+pub async fn ssh_recording_export_asciicast(
+    state: State<'_, SshState>,
+    recording_id: String,
+    width: Option<u16>,
+    height: Option<u16>,
+) -> Result<String> {
+    state
+        .recordings
+        .export_asciicast(&recording_id, width.unwrap_or(120), height.unwrap_or(32))
+        .await
+}
+
+/// 查询当前会话是否正在录制
+#[tauri::command]
+pub async fn ssh_recording_is_active(
+    state: State<'_, SshState>,
+    session_id: String,
+) -> Result<bool> {
+    Ok(state.recordings.is_active(&session_id).await)
 }
 
 /// 同步远程 shell 命令（连接建立后调用一次）

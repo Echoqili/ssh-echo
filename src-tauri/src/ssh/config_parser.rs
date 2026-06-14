@@ -7,23 +7,24 @@ use std::path::Path;
 use crate::{Error, Result};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct HostConfig {
     pub name: String,
     pub host: String,
     #[serde(default = "default_port")]
     pub port: u16,
     pub user: String,
-    #[serde(default = "default_auth_method")]
+    #[serde(default = "default_auth_method", alias = "auth_method")]
     pub auth_method: String,
     #[serde(default)]
     pub password: Option<String>,
-    #[serde(default)]
+    #[serde(default, alias = "identity_file")]
     pub identity_file: Option<String>,
-    #[serde(default)]
+    #[serde(default, alias = "identity_passphrase")]
     pub identity_passphrase: Option<String>,
     #[serde(default = "default_timeout")]
     pub timeout: u64,
-    #[serde(default)]
+    #[serde(default, alias = "proxy_jump")]
     pub proxy_jump: Option<String>,
     #[serde(default)]
     pub group: Option<String>,
@@ -123,5 +124,34 @@ impl SshConfig {
         }
 
         Ok(Self { hosts })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn host_config_accepts_legacy_snake_case_input_and_serializes_camel_case() {
+        let config: HostConfig = serde_json::from_value(json!({
+            "name": "prod",
+            "host": "example.com",
+            "port": 22,
+            "user": "root",
+            "auth_method": "publickey",
+            "identity_file": "~/.ssh/id_ed25519",
+            "identity_passphrase": "secret",
+            "proxy_jump": "jump"
+        }))
+        .unwrap();
+
+        assert_eq!(config.auth_method, "publickey");
+        assert_eq!(config.identity_file.as_deref(), Some("~/.ssh/id_ed25519"));
+
+        let serialized = serde_json::to_value(config).unwrap();
+        assert_eq!(serialized["authMethod"], "publickey");
+        assert_eq!(serialized["identityFile"], "~/.ssh/id_ed25519");
+        assert!(serialized.get("identity_file").is_none());
     }
 }

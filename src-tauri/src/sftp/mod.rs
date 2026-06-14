@@ -1,13 +1,14 @@
 //! SFTP 文件传输模块 - 基于 russh-sftp 2.x
 
-use std::sync::Arc;
-use tokio::sync::{Mutex, RwLock};
-use std::collections::HashMap;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, State};
 use russh_sftp::client::SftpSession;
 use serde::{Deserialize, Serialize};
 use crate::{Error, Result};
-use crate::ssh::SshState;
+use crate::ssh::{
+    audit::{AuditCategory, AuditRecord, AuditStatus},
+    record_audit,
+    SshState,
+};
 
 pub fn register_commands(_app: &AppHandle) -> Result<()> {
     log::info!("📁 SFTP module commands registered");
@@ -22,6 +23,7 @@ pub struct SftpSessionManager {
 
 /// 文件条目
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct FileEntry {
     pub name: String,
     pub path: String,
@@ -53,6 +55,25 @@ pub enum TransferStatus {
 
 // ============ Helper Functions ============
 
+async fn audit_sftp(
+    ssh_state: &SshState,
+    session_id: &str,
+    action: &str,
+    status: AuditStatus,
+    summary: impl Into<String>,
+    details: serde_json::Value,
+) {
+    let mut record = AuditRecord::new(AuditCategory::File, action, status, summary)
+        .session(session_id.to_string())
+        .details(details);
+
+    if let Some(info) = ssh_state.sessions.info(session_id) {
+        record = record.host(info.host).username(info.username);
+    }
+
+    record_audit(&ssh_state.audit, record).await;
+}
+
 /// 创建 SFTP 会话（辅助函数）
 async fn create_sftp_session(
     ssh_state: &State<'_, SshState>,
@@ -62,7 +83,7 @@ async fn create_sftp_session(
         .ok_or_else(|| Error::SessionNotFound(session_id.to_string()))?;
 
     let client = session.client();
-    let mut client = client.lock().await;
+    let client = client.lock().await;
 
     // 打开 SFTP 通道
     let channel = client.open_channel().await?;
@@ -86,25 +107,42 @@ pub async fn sftp_list_dir(
     session_id: String,
     path: String,
 ) -> Result<Vec<FileEntry>> {
-    let sftp = create_sftp_session(&ssh_state, &session_id).await?;
+    let result: Result<Vec<FileEntry>> = async {
+        let sftp = create_sftp_session(&ssh_state, &session_id).await?;
 
-    // 列出目录
-    let entries = sftp.read_dir(&path).await
-        .map_err(|e| Error::Ssh(format!("SFTP read_dir error: {}", e)))?;
+        // 列出目录
+        let entries = sftp.read_dir(&path).await
+            .map_err(|e| Error::Ssh(format!("SFTP read_dir error: {}", e)))?;
 
-    let files: Vec<FileEntry> = entries
-        .into_iter()
-        .map(|e| FileEntry {
-            name: e.file_name().to_string(),
-            path: e.path().to_string(),
-            size: e.metadata().size.unwrap_or(0),
-            is_dir: e.metadata().is_dir(),
-            modified: e.metadata().mtime.unwrap_or(0) as i64,
-            permissions: format!("{:o}", e.metadata().permissions.unwrap_or(0)),
-        })
-        .collect();
+        let files: Vec<FileEntry> = entries
+            .into_iter()
+            .map(|e| FileEntry {
+                name: e.file_name().to_string(),
+                path: e.path().to_string(),
+                size: e.metadata().size.unwrap_or(0),
+                is_dir: e.metadata().is_dir(),
+                modified: e.metadata().mtime.unwrap_or(0) as i64,
+                permissions: format!("{:o}", e.metadata().permissions.unwrap_or(0)),
+            })
+            .collect();
 
-    Ok(files)
+        Ok(files)
+    }
+    .await;
+
+    let (status, details) = match &result {
+        Ok(files) => (
+            AuditStatus::Success,
+            serde_json::json!({ "path": path, "entries": files.len() }),
+        ),
+        Err(e) => (
+            AuditStatus::Failure,
+            serde_json::json!({ "path": path, "error": e.to_string() }),
+        ),
+    };
+    audit_sftp(&ssh_state, &session_id, "list_dir", status, format!("List SFTP directory {}", path), details).await;
+
+    result
 }
 
 /// 读取文件内容
@@ -114,19 +152,36 @@ pub async fn sftp_read_file(
     session_id: String,
     path: String,
 ) -> Result<Vec<u8>> {
-    let sftp = create_sftp_session(&ssh_state, &session_id).await?;
+    let result: Result<Vec<u8>> = async {
+        let sftp = create_sftp_session(&ssh_state, &session_id).await?;
 
-    // 打开文件
-    let mut file = sftp.open(&path).await
-        .map_err(|e| Error::Ssh(format!("SFTP open error: {}", e)))?;
+        // 打开文件
+        let mut file = sftp.open(&path).await
+            .map_err(|e| Error::Ssh(format!("SFTP open error: {}", e)))?;
 
-    // 读取全部内容
-    use tokio::io::AsyncReadExt;
-    let mut contents = Vec::new();
-    file.read_to_end(&mut contents).await
-        .map_err(|e| Error::Ssh(format!("SFTP read error: {}", e)))?;
+        // 读取全部内容
+        use tokio::io::AsyncReadExt;
+        let mut contents = Vec::new();
+        file.read_to_end(&mut contents).await
+            .map_err(|e| Error::Ssh(format!("SFTP read error: {}", e)))?;
 
-    Ok(contents)
+        Ok(contents)
+    }
+    .await;
+
+    let (status, details) = match &result {
+        Ok(contents) => (
+            AuditStatus::Success,
+            serde_json::json!({ "path": path, "bytes": contents.len() }),
+        ),
+        Err(e) => (
+            AuditStatus::Failure,
+            serde_json::json!({ "path": path, "error": e.to_string() }),
+        ),
+    };
+    audit_sftp(&ssh_state, &session_id, "read_file", status, format!("Read SFTP file {}", path), details).await;
+
+    result
 }
 
 /// 写入文件内容
@@ -137,20 +192,38 @@ pub async fn sftp_write_file(
     path: String,
     contents: Vec<u8>,
 ) -> Result<()> {
-    let sftp = create_sftp_session(&ssh_state, &session_id).await?;
+    let bytes = contents.len();
+    let result: Result<()> = async {
+        let sftp = create_sftp_session(&ssh_state, &session_id).await?;
 
-    // 创建文件
-    let mut file = sftp.create(&path).await
-        .map_err(|e| Error::Ssh(format!("SFTP create error: {}", e)))?;
+        // 创建文件
+        let mut file = sftp.create(&path).await
+            .map_err(|e| Error::Ssh(format!("SFTP create error: {}", e)))?;
 
-    // 写入内容
-    use tokio::io::AsyncWriteExt;
-    file.write_all(&contents).await
-        .map_err(|e| Error::Ssh(format!("SFTP write error: {}", e)))?;
-    file.flush().await
-        .map_err(|e| Error::Ssh(format!("SFTP flush error: {}", e)))?;
+        // 写入内容
+        use tokio::io::AsyncWriteExt;
+        file.write_all(&contents).await
+            .map_err(|e| Error::Ssh(format!("SFTP write error: {}", e)))?;
+        file.flush().await
+            .map_err(|e| Error::Ssh(format!("SFTP flush error: {}", e)))?;
 
-    Ok(())
+        Ok(())
+    }
+    .await;
+
+    let (status, details) = match &result {
+        Ok(()) => (
+            AuditStatus::Success,
+            serde_json::json!({ "path": path, "bytes": bytes }),
+        ),
+        Err(e) => (
+            AuditStatus::Failure,
+            serde_json::json!({ "path": path, "bytes": bytes, "error": e.to_string() }),
+        ),
+    };
+    audit_sftp(&ssh_state, &session_id, "write_file", status, format!("Write SFTP file {}", path), details).await;
+
+    result
 }
 
 /// 创建目录
@@ -160,13 +233,27 @@ pub async fn sftp_create_dir(
     session_id: String,
     path: String,
 ) -> Result<()> {
-    let sftp = create_sftp_session(&ssh_state, &session_id).await?;
+    let result: Result<()> = async {
+        let sftp = create_sftp_session(&ssh_state, &session_id).await?;
 
-    // 创建目录
-    sftp.create_dir(&path).await
-        .map_err(|e| Error::Ssh(format!("SFTP create_dir error: {}", e)))?;
+        // 创建目录
+        sftp.create_dir(&path).await
+            .map_err(|e| Error::Ssh(format!("SFTP create_dir error: {}", e)))?;
 
-    Ok(())
+        Ok(())
+    }
+    .await;
+
+    let (status, details) = match &result {
+        Ok(()) => (AuditStatus::Success, serde_json::json!({ "path": path })),
+        Err(e) => (
+            AuditStatus::Failure,
+            serde_json::json!({ "path": path, "error": e.to_string() }),
+        ),
+    };
+    audit_sftp(&ssh_state, &session_id, "create_dir", status, format!("Create SFTP directory {}", path), details).await;
+
+    result
 }
 
 /// 删除文件
@@ -176,13 +263,27 @@ pub async fn sftp_remove_file(
     session_id: String,
     path: String,
 ) -> Result<()> {
-    let sftp = create_sftp_session(&ssh_state, &session_id).await?;
+    let result: Result<()> = async {
+        let sftp = create_sftp_session(&ssh_state, &session_id).await?;
 
-    // 删除文件
-    sftp.remove_file(&path).await
-        .map_err(|e| Error::Ssh(format!("SFTP remove_file error: {}", e)))?;
+        // 删除文件
+        sftp.remove_file(&path).await
+            .map_err(|e| Error::Ssh(format!("SFTP remove_file error: {}", e)))?;
 
-    Ok(())
+        Ok(())
+    }
+    .await;
+
+    let (status, details) = match &result {
+        Ok(()) => (AuditStatus::Success, serde_json::json!({ "path": path })),
+        Err(e) => (
+            AuditStatus::Failure,
+            serde_json::json!({ "path": path, "error": e.to_string() }),
+        ),
+    };
+    audit_sftp(&ssh_state, &session_id, "remove_file", status, format!("Remove SFTP file {}", path), details).await;
+
+    result
 }
 
 /// 删除目录
@@ -192,11 +293,55 @@ pub async fn sftp_remove_dir(
     session_id: String,
     path: String,
 ) -> Result<()> {
-    let sftp = create_sftp_session(&ssh_state, &session_id).await?;
+    let result: Result<()> = async {
+        let sftp = create_sftp_session(&ssh_state, &session_id).await?;
 
-    // 删除目录
-    sftp.remove_dir(&path).await
-        .map_err(|e| Error::Ssh(format!("SFTP remove_dir error: {}", e)))?;
+        // 删除目录
+        sftp.remove_dir(&path).await
+            .map_err(|e| Error::Ssh(format!("SFTP remove_dir error: {}", e)))?;
 
-    Ok(())
+        Ok(())
+    }
+    .await;
+
+    let (status, details) = match &result {
+        Ok(()) => (AuditStatus::Success, serde_json::json!({ "path": path })),
+        Err(e) => (
+            AuditStatus::Failure,
+            serde_json::json!({ "path": path, "error": e.to_string() }),
+        ),
+    };
+    audit_sftp(&ssh_state, &session_id, "remove_dir", status, format!("Remove SFTP directory {}", path), details).await;
+
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn file_entry_serializes_for_frontend_camel_case() {
+        let entry = FileEntry {
+            name: "logs".into(),
+            path: "/var/logs".into(),
+            size: 0,
+            is_dir: true,
+            modified: 0,
+            permissions: "755".into(),
+        };
+
+        assert_eq!(
+            serde_json::to_value(entry).unwrap(),
+            json!({
+                "name": "logs",
+                "path": "/var/logs",
+                "size": 0,
+                "isDir": true,
+                "modified": 0,
+                "permissions": "755"
+            })
+        );
+    }
 }

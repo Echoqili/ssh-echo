@@ -8,12 +8,12 @@
 //! 3. 不匹配：拒绝连接 + 提示用户
 //!
 //! 文件格式（兼容 OpenSSH）：
-//! ```
+//! ```text
 //! <host> <key-type> <base64-key>
 //! ```
 //!
 //! 示例：
-//! ```
+//! ```text
 //! 192.168.58.130 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5...
 //! |1|hmac-sha1-b64|salt-b64 base64-of-hashed-host
 //! ```
@@ -25,6 +25,7 @@ use crate::{Error, Result};
 
 /// 已知主机记录
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct KnownHost {
     pub host: String,
     pub port: u16,
@@ -109,6 +110,7 @@ impl KnownHosts {
             let host_port = parts[0];
             let key_type = parts[1];
             let public_key = parts[2];
+            let fingerprint_sha256 = fingerprint_from_parts(key_type, public_key);
 
             let (host, port) = if host_port.starts_with('[') {
                 // IPv6: [::1]:22
@@ -130,7 +132,7 @@ impl KnownHosts {
                 port,
                 key_type: key_type.to_string(),
                 public_key: public_key.to_string(),
-                fingerprint_sha256: String::new(),
+                fingerprint_sha256,
                 added_at: 0,
             });
         }
@@ -161,10 +163,18 @@ impl KnownHosts {
     /// 添加新主机密钥
     pub fn add(&mut self, host: &str, port: u16, key: &PublicKey) -> Result<String> {
         let fp = key.fingerprint(HashAlg::Sha256);
-        let key_data = format!("{:?}", key);
-        // russh 0.50 暂用 Debug 提取 key_type 和 base64
-        // 更稳的方式是直接用 SSH 编码
-        let (key_type, public_key) = extract_key_parts(&key_data);
+        let encoded = key
+            .to_openssh()
+            .map_err(|e| Error::Config(format!("Encode host key: {}", e)))?;
+        let mut parts = encoded.split_whitespace();
+        let key_type = parts
+            .next()
+            .ok_or_else(|| Error::Config("Encoded host key missing key type".into()))?
+            .to_string();
+        let public_key = parts
+            .next()
+            .ok_or_else(|| Error::Config("Encoded host key missing key data".into()))?
+            .to_string();
 
         let record = KnownHost {
             host: host.to_string(),
@@ -214,22 +224,11 @@ impl KnownHosts {
     }
 }
 
-/// 从 russh PublicKey 的 Debug 字符串中提取 key type 和 base64 数据
-/// 格式：`PublicKey { key: "ssh-ed25519", .. }`（russh 0.50）
-fn extract_key_parts(debug: &str) -> (String, String) {
-    // 简单启发式：寻找 "ssh-" 开头作为 key type
-    // 实际项目中应使用 russh_keys::encode_pkcs8 等 API
-    let key_type = if debug.contains("ssh-ed25519") {
-        "ssh-ed25519"
-    } else if debug.contains("ssh-rsa") {
-        "ssh-rsa"
-    } else if debug.contains("ecdsa-sha2") {
-        "ecdsa-sha2-nistp256"
-    } else {
-        "unknown"
-    };
-    // 完整 base64 数据需要 encode；这里用 fingerprint 作为 fallback
-    (key_type.to_string(), debug.to_string())
+fn fingerprint_from_parts(key_type: &str, public_key: &str) -> String {
+    let encoded = format!("{} {}", key_type, public_key);
+    PublicKey::from_openssh(&encoded)
+        .map(|key| key.fingerprint(HashAlg::Sha256).to_string())
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -259,5 +258,15 @@ mod tests {
         let hosts = KnownHosts::parse(content).unwrap();
         assert_eq!(hosts[0].host, "::1");
         assert_eq!(hosts[0].port, 22);
+    }
+
+    #[test]
+    fn test_parse_valid_key_rebuilds_fingerprint() {
+        let content = "example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILM+rvN+ot98qgEN796jTiQfZfG1KaT0PtFDJ/XFSqti\n";
+        let hosts = KnownHosts::parse(content).unwrap();
+        assert_eq!(
+            hosts[0].fingerprint_sha256,
+            "SHA256:UCUiLr7Pjs9wFFJMDByLgc3NrtdU344OgUM45wZPcIQ"
+        );
     }
 }

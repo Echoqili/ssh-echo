@@ -2,10 +2,10 @@
 
 use serde::{Deserialize, Serialize};
 use chrono::{DateTime, Utc};
-use std::path::PathBuf;
 use crate::{Error, Result};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct HistoryEntry {
     pub id: String,
     pub session_id: String,
@@ -16,7 +16,6 @@ pub struct HistoryEntry {
 }
 
 pub struct CommandHistory {
-    storage_path: PathBuf,
     entries: Vec<HistoryEntry>,
 }
 
@@ -27,10 +26,7 @@ impl CommandHistory {
             .join("sshlicco")
             .join("history");
         std::fs::create_dir_all(&dir)?;
-        let path = dir.join("history.enc");
-
         Ok(Self {
-            storage_path: path,
             entries: Vec::new(),
         })
     }
@@ -53,7 +49,6 @@ impl CommandHistory {
 impl Default for CommandHistory {
     fn default() -> Self {
         Self::new().unwrap_or_else(|_| Self {
-            storage_path: PathBuf::from("history.enc"),
             entries: Vec::new(),
         })
     }

@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 /// 命令执行结果
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CommandResult {
     pub stdout: String,
     pub stderr: String,

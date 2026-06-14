@@ -129,7 +129,7 @@ async fn bridge_connection(
 
     // 打开 direct-tcpip 通道
     let channel = {
-        let mut guard = client.lock().await;
+        let guard = client.lock().await;
         let handle = guard.handle();
         handle
             .channel_open_direct_tcpip(host.clone(), port, "127.0.0.1".to_string(), 0)

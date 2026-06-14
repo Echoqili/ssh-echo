@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams, useNavigate, Link } from "react-router-dom";
 import {
   ArrowLeft,
@@ -10,6 +10,8 @@ import {
   WifiOff,
   History as HistoryIcon,
   Sparkles,
+  Radio,
+  Square,
 } from "lucide-react";
 import { Terminal } from "@/components/Terminal/Terminal";
 import { useSessionStore } from "@/stores/sessionStore";
@@ -37,7 +39,7 @@ export function TerminalPage() {
   const { sessionId } = useParams<{ sessionId?: string }>();
   const navigate = useNavigate();
   const { sessions, removeSession, updateStatus } = useSessionStore();
-  const { addToHistory, searchHistory } = useCommandStore();
+  const { addToHistory } = useCommandStore();
 
   // 多标签状态 - 每个标签是一个 sessionId
   const [tabs, setTabs] = useState<string[]>([]);
@@ -45,55 +47,68 @@ export function TerminalPage() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteQuery, setPaletteQuery] = useState("");
+  const [recordingActive, setRecordingActive] = useState(false);
+  const [recordingBusy, setRecordingBusy] = useState(false);
 
-  // 用于关闭 session 的 listener 清理
-  const unlistenRefs = useRef<Map<string, UnlistenFn>>(new Map());
-  const termRefs = useRef<Map<string, (data: string) => void>>(new Map());
+  const inputRefs = useRef<Map<string, (data: string) => void>>(new Map());
+
+  const handleInputWriterChange = useCallback(
+    (id: string, writer: ((data: string) => void) | null) => {
+      if (writer) {
+        inputRefs.current.set(id, writer);
+      } else {
+        inputRefs.current.delete(id);
+      }
+    },
+    [],
+  );
 
   // 初始化 - 如果 URL 带 sessionId 则加入标签
   useEffect(() => {
-    if (sessionId && !tabs.includes(sessionId)) {
-      setTabs((prev) => [...prev, sessionId]);
-      setActiveTab(sessionId);
-    } else if (sessionId && tabs.includes(sessionId)) {
-      setActiveTab(sessionId);
-    }
+    if (!sessionId) return;
+    setTabs((prev) => (prev.includes(sessionId) ? prev : [...prev, sessionId]));
+    setActiveTab(sessionId);
   }, [sessionId]);
 
-  // 注册 SSH 输出事件监听
+  // 页面层只关心关闭事件；终端输出由 Terminal 组件直接写入 xterm。
   useEffect(() => {
-    tabs.forEach((id) => {
-      if (unlistenRefs.current.has(id)) return;
-      listen<{ sessionId: string; data: string }>(
-        "ssh://output",
-        (event) => {
-          if (event.payload.sessionId === id) {
-            const writer = termRefs.current.get(id);
-            writer?.(event.payload.data);
-          }
-        }
-      ).then((un) => unlistenRefs.current.set(id, un));
+    let disposed = false;
+    let unlisten: UnlistenFn | undefined;
 
-      listen<{ sessionId: string; code: number }>(
-        "ssh://closed",
-        (event) => {
-          if (event.payload.sessionId === id) {
-            updateStatus(id, "disconnected");
-            toast.info(`连接已断开 (code: ${event.payload.code})`);
-          }
-        }
-      ).then((un) => {
-        const existing = unlistenRefs.current.get(id);
-        if (existing) existing();
-        unlistenRefs.current.set(id, un);
-      });
+    listen<{ sessionId: string; code: number }>("ssh://closed", (event) => {
+      updateStatus(event.payload.sessionId, "disconnected");
+      toast.info(`连接已断开 (code: ${event.payload.code})`);
+    }).then((cleanup) => {
+      if (disposed) cleanup();
+      else unlisten = cleanup;
     });
 
     return () => {
-      unlistenRefs.current.forEach((un) => un());
-      unlistenRefs.current.clear();
+      disposed = true;
+      unlisten?.();
     };
-  }, [tabs]);
+  }, [updateStatus]);
+
+  useEffect(() => {
+    if (!activeTab) {
+      setRecordingActive(false);
+      return;
+    }
+
+    let disposed = false;
+    sshApi
+      .recordingIsActive(activeTab)
+      .then((active) => {
+        if (!disposed) setRecordingActive(active);
+      })
+      .catch(() => {
+        if (!disposed) setRecordingActive(false);
+      });
+
+    return () => {
+      disposed = true;
+    };
+  }, [activeTab]);
 
   const closeTab = async (id: string, e?: React.MouseEvent) => {
     e?.stopPropagation();
@@ -116,23 +131,31 @@ export function TerminalPage() {
 
   const newTab = () => navigate("/");
 
+  const toggleRecording = async () => {
+    if (!activeTab || recordingBusy) return;
+    setRecordingBusy(true);
+    try {
+      if (recordingActive) {
+        const recording = await sshApi.recordingStop(activeTab);
+        setRecordingActive(false);
+        toast.success(`录制已保存: ${recording.id.slice(0, 8)}`);
+      } else {
+        await sshApi.recordingStart(activeTab);
+        setRecordingActive(true);
+        toast.success("录制已开始");
+      }
+    } catch (e) {
+      toast.error(`录制操作失败: ${e}`);
+    } finally {
+      setRecordingBusy(false);
+    }
+  };
+
   const handleCommand = async (cmd: string) => {
     if (!activeTab) return;
+    // Terminal 组件已把按键写入 SSH shell，这里只记录历史。
     addToHistory(cmd);
-
-    // 计算建议（用于内联提示）
-    const suggestions = searchHistory(cmd);
-    // TODO: 真实实现应该将命令通过 SSH 通道发送
-    // const writer = (data: string) => termRefs.current.get(activeTab)?.(data);
-    // await sshApi.execute(activeTab, cmd, writer);
-
-    // 本地回显模拟（待真实 SSH 通道实现）
-    const term = termRefs.current.get(activeTab);
-    term?.(`\r\n[SSH ECHO] 命令已记录: ${cmd}\r\n`);
-    if (suggestions[0] && suggestions[0].text !== cmd) {
-      term?.(`[提示] 你可能想用: ${suggestions[0].text}\r\n`);
-    }
-    term?.(`\r\n\x1b[1;32m${activeTab.slice(0, 8)}\x1b[0m$ `);
+    void sshApi.recordCommand(cmd, activeTab).catch(console.error);
   };
 
   const activeSession = sessions.find((s) => s.id === activeTab);
@@ -169,7 +192,7 @@ export function TerminalPage() {
                     "group flex h-9 cursor-pointer items-center gap-2 border-r px-3 text-xs transition-colors",
                     isActive
                       ? "border-b-2 border-b-primary bg-background"
-                      : "text-muted-foreground hover:bg-accent/50"
+                      : "text-muted-foreground hover:bg-accent/50",
                   )}
                 >
                   {s?.status === "connected" ? (
@@ -207,6 +230,21 @@ export function TerminalPage() {
             <Sparkles className="h-3.5 w-3.5" />
           </button>
           <button
+            onClick={toggleRecording}
+            disabled={!activeTab || recordingBusy}
+            className={cn(
+              "flex h-7 w-7 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent disabled:opacity-50",
+              recordingActive && "text-red-500 hover:text-red-500",
+            )}
+            title={recordingActive ? "停止录制" : "开始录制"}
+          >
+            {recordingActive ? (
+              <Square className="h-3.5 w-3.5 fill-current" />
+            ) : (
+              <Radio className="h-3.5 w-3.5" />
+            )}
+          </button>
+          <button
             onClick={newTab}
             className="flex h-7 w-7 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent"
             title="新建连接"
@@ -220,7 +258,7 @@ export function TerminalPage() {
       {searchOpen && activeTab && (
         <SearchBar
           onClose={() => setSearchOpen(false)}
-          termRef={termRefs.current.get(activeTab)}
+          termRef={inputRefs.current.get(activeTab)}
         />
       )}
 
@@ -234,16 +272,13 @@ export function TerminalPage() {
               key={id}
               className={cn(
                 "absolute inset-0",
-                id === activeTab ? "visible" : "invisible"
+                id === activeTab ? "visible" : "invisible",
               )}
             >
               <Terminal
                 sessionId={id}
                 onCommand={id === activeTab ? handleCommand : undefined}
-                writeOutput={(writer) => {
-                  termRefs.current.set(id, writer);
-                  return () => termRefs.current.delete(id);
-                }}
+                onInputWriterChange={handleInputWriterChange}
               />
             </div>
           ))
@@ -261,8 +296,7 @@ export function TerminalPage() {
             onSelect={(text) => {
               setPaletteOpen(false);
               setPaletteQuery("");
-              // TODO: 写入终端
-              const writer = termRefs.current.get(activeTab ?? "");
+              const writer = inputRefs.current.get(activeTab ?? "");
               writer?.(text);
             }}
           />
@@ -279,7 +313,7 @@ export function TerminalPage() {
                   "h-1.5 w-1.5 rounded-full",
                   activeSession.status === "connected"
                     ? "bg-green-500"
-                    : "bg-muted-foreground"
+                    : "bg-muted-foreground",
                 )}
               />
               {activeSession.status}
@@ -364,7 +398,8 @@ function CommandPalette({
     <div
       className="absolute inset-x-0 top-12 z-50 mx-auto max-w-2xl px-4"
       onKeyDown={(e) => {
-        if (e.key === "ArrowDown") setSel((i) => Math.min(i + 1, results.length - 1));
+        if (e.key === "ArrowDown")
+          setSel((i) => Math.min(i + 1, results.length - 1));
         else if (e.key === "ArrowUp") setSel((i) => Math.max(i - 1, 0));
         else if (e.key === "Enter" && results[sel]) onSelect(results[sel].text);
         else if (e.key === "Escape") onClose();
@@ -398,7 +433,7 @@ function CommandPalette({
                   "flex w-full items-center gap-2 px-3 py-2 text-left font-mono text-sm transition-colors",
                   i === sel
                     ? "bg-accent text-accent-foreground"
-                    : "hover:bg-accent/50"
+                    : "hover:bg-accent/50",
                 )}
               >
                 <HistoryIcon className="h-3 w-3 text-muted-foreground" />

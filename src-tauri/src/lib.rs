@@ -65,6 +65,15 @@ pub fn run() {
             ssh::ssh_autocomplete,
             ssh::ssh_record_command,
             ssh::ssh_search_history,
+            ssh::ssh_audit_list,
+            ssh::ssh_audit_clear,
+            ssh::ssh_recording_start,
+            ssh::ssh_recording_stop,
+            ssh::ssh_recording_list,
+            ssh::ssh_recording_get,
+            ssh::ssh_recording_delete,
+            ssh::ssh_recording_export_asciicast,
+            ssh::ssh_recording_is_active,
             ssh::ssh_list_known_hosts,
             ssh::ssh_remove_known_host,
             ssh::ssh_auto_import,
@@ -83,6 +92,7 @@ pub fn run() {
             db::db_list_tables,
             db::db_describe_table,
             db::db_execute,
+            db::db_cancel_query,
             db::db_list_connections,
             db::db_history_list,
             db::db_history_clear,
@@ -114,6 +124,9 @@ pub fn run() {
 
             // 初始化数据库管理器 + SQL 历史
             app.manage(db::DbManager::new());
+            app.manage(db::cancel::SharedRegistry::new(tokio::sync::Mutex::new(
+                db::cancel::CancelRegistry::new(),
+            )));
             app.manage(db::history::HistoryManager::new(50));
 
             log::info!("✅ SSH ECHO initialized successfully");

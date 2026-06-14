@@ -15,6 +15,7 @@ use crate::ssh::HostConfig;
 use crate::{Error, Result};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ImportResult {
     pub source: ImportSource,
     pub hosts: Vec<HostConfig>,
@@ -96,7 +97,7 @@ struct DBeaverConfig {
     #[serde(default)]
     ssh_tunnel: Option<DBeaverSshTunnel>,
     #[serde(default, rename = "type")]
-    db_type: Option<String>,
+    _db_type: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

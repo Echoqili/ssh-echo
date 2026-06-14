@@ -56,9 +56,13 @@ impl CancelRegistry {
         self.queries.values().collect()
     }
 
+    pub fn get(&self, id: &str) -> Option<ActiveQuery> {
+        self.queries.get(id).cloned()
+    }
+
     /// 请求取消（不立即执行）
-    pub fn request_cancel(&mut self, id: &str) -> Option<&ActiveQuery> {
-        let q = self.queries.get(id)?;
+    pub fn request_cancel(&mut self, id: &str) -> Option<ActiveQuery> {
+        let q = self.queries.get(id)?.clone();
         self.cancels.push(id.to_string());
         Some(q)
     }

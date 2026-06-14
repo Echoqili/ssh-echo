@@ -5,6 +5,7 @@
     "sftp": "文件",
     "database": "数据库",
     "docker": "容器",
+    "audit": "审计",
     "settings": "设置"
   },
   "home": {

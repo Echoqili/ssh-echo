@@ -7,6 +7,7 @@ import {
   FolderOpen,
   Database,
   Container,
+  ShieldCheck,
   Settings,
   Plus,
   Server,
@@ -61,6 +62,7 @@ export function GlobalCommandPalette() {
       { id: "nav:sftp", kind: "nav", label: "SFTP", sub: "/sftp", icon: <FolderOpen className="h-4 w-4" />, action: () => navigate("/sftp") },
       { id: "nav:database", kind: "nav", label: "数据库", sub: "/database", icon: <Database className="h-4 w-4" />, action: () => navigate("/database") },
       { id: "nav:docker", kind: "nav", label: "容器", sub: "/docker", icon: <Container className="h-4 w-4" />, action: () => navigate("/docker") },
+      { id: "nav:audit", kind: "nav", label: "审计", sub: "/audit", icon: <ShieldCheck className="h-4 w-4" />, action: () => navigate("/audit") },
       { id: "nav:settings", kind: "nav", label: "设置", sub: "/settings", icon: <Settings className="h-4 w-4" />, action: () => navigate("/settings") },
       { id: "nav:new", kind: "action", label: "新建 SSH 连接", icon: <Plus className="h-4 w-4" />, action: () => navigate("/") },
     ];

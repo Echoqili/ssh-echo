@@ -11,6 +11,7 @@ use tokio::sync::Mutex;
 
 /// 单条历史
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct HistoryEntry {
     /// 唯一 ID（递增）
     pub id: u64,

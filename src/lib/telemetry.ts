@@ -55,6 +55,10 @@ export function setEnabled(flag: boolean): void {
     if (flag) localStorage.setItem("ssh-echo-telemetry", "1");
     else localStorage.removeItem("ssh-echo-telemetry");
   }
+  if (flag) {
+    const dsn = getSentryDsn();
+    if (dsn) initSentry(dsn);
+  }
 }
 
 export function isEnabled(): boolean {
@@ -138,11 +142,13 @@ class SentryReporter implements Reporter {
 
 /** 初始化 Sentry SDK 并注册 SentryReporter */
 export function initSentry(dsn: string): void {
-  if (sentryInitialized) return;
+  if (!enabled || !dsn || sentryInitialized) return;
   Sentry.init({
     dsn,
     integrations: [Sentry.browserTracingIntegration()],
     tracesSampleRate: 0.1,
+    beforeSend: (event) => (enabled ? event : null),
+    beforeSendTransaction: (event) => (enabled ? event : null),
     release: import.meta.env.VITE_APP_VERSION ?? "0.1.0",
   });
   sentryInitialized = true;

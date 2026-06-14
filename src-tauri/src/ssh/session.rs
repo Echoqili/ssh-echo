@@ -9,6 +9,7 @@ use tauri::{AppHandle, Emitter};
 use russh::Channel;
 use super::client::SshClient;
 use super::command::CommandResult;
+use super::recording::RecordingStore;
 use super::HostConfig;
 use crate::{Error, Result};
 
@@ -18,7 +19,6 @@ pub type SessionId = String;
 /// PTY Shell 状态
 pub struct PtyShell {
     channel: Channel<russh::client::Msg>,
-    session_id: String,
     app_handle: AppHandle,
 }
 
@@ -38,6 +38,7 @@ pub struct SessionManager {
     sessions: Arc<Mutex<HashMap<SessionId, Arc<Mutex<SshClient>>>>>,
     shells: Arc<RwLock<HashMap<SessionId, Arc<Mutex<PtyShell>>>>>,
     app_handle: Arc<StdMutex<Option<AppHandle>>>,
+    recordings: Arc<RecordingStore>,
     /// 会话元数据（host, username, created_at）
     metadata: Arc<StdMutex<HashMap<SessionId, SessionInfo>>>,
 }
@@ -48,6 +49,7 @@ pub struct SshSession {
     client: Arc<Mutex<SshClient>>,
     shells: Arc<RwLock<HashMap<SessionId, Arc<Mutex<PtyShell>>>>>,
     app_handle: Arc<StdMutex<Option<AppHandle>>>,
+    recordings: Arc<RecordingStore>,
 }
 
 impl SessionManager {
@@ -56,6 +58,7 @@ impl SessionManager {
             sessions: Arc::new(Mutex::new(HashMap::new())),
             shells: Arc::new(RwLock::new(HashMap::new())),
             app_handle: Arc::new(StdMutex::new(None)),
+            recordings: Arc::new(RecordingStore::new(100)),
             metadata: Arc::new(StdMutex::new(HashMap::new())),
         }
     }
@@ -81,6 +84,7 @@ impl SessionManager {
             client: client.clone(),
             shells: self.shells.clone(),
             app_handle: self.app_handle.clone(),
+            recordings: self.recordings.clone(),
         };
 
         // 记录元数据
@@ -103,6 +107,7 @@ impl SessionManager {
             client: c.clone(),
             shells: self.shells.clone(),
             app_handle: self.app_handle.clone(),
+            recordings: self.recordings.clone(),
         })
     }
 
@@ -144,6 +149,16 @@ impl SessionManager {
     pub async fn list(&self) -> Vec<SessionId> {
         self.sessions.lock().await.keys().cloned().collect()
     }
+
+    /// 获取会话元数据
+    pub fn info(&self, id: &str) -> Option<SessionInfo> {
+        self.metadata.lock().unwrap().get(id).cloned()
+    }
+
+    /// 获取终端录制存储
+    pub fn recordings(&self) -> Arc<RecordingStore> {
+        self.recordings.clone()
+    }
 }
 
 impl Default for SessionManager {
@@ -177,7 +192,6 @@ impl SshSession {
 
         let shell = PtyShell {
             channel,
-            session_id: self.id.clone(),
             app_handle,
         };
 
@@ -186,6 +200,7 @@ impl SshSession {
 
         // 启动后台任务读取输出并推送事件
         let session_id = self.id.clone();
+        let recordings = self.recordings.clone();
         tokio::spawn(async move {
             let mut shell = shell.lock().await;
             use russh::ChannelMsg;
@@ -195,27 +210,29 @@ impl SshSession {
                     ChannelMsg::Data { ref data } => {
                         let output = String::from_utf8_lossy(data);
                         shell.app_handle.emit("ssh://output", serde_json::json!({
-                            "sessionId": session_id,
+                            "sessionId": session_id.clone(),
                             "data": output
                         })).ok();
+                        recordings.append_output(&session_id, output.as_ref()).await;
                     }
                     ChannelMsg::ExtendedData { ref data, ext: 1 } => {
                         let output = String::from_utf8_lossy(data);
                         shell.app_handle.emit("ssh://output", serde_json::json!({
-                            "sessionId": session_id,
+                            "sessionId": session_id.clone(),
                             "data": output
                         })).ok();
+                        recordings.append_output(&session_id, output.as_ref()).await;
                     }
                     ChannelMsg::ExitStatus { exit_status } => {
                         shell.app_handle.emit("ssh://closed", serde_json::json!({
-                            "sessionId": session_id,
+                            "sessionId": session_id.clone(),
                             "code": exit_status
                         })).ok();
                         break;
                     }
                     ChannelMsg::Eof => {
                         shell.app_handle.emit("ssh://closed", serde_json::json!({
-                            "sessionId": session_id,
+                            "sessionId": session_id.clone(),
                             "code": 0
                         })).ok();
                         break;
@@ -234,7 +251,7 @@ impl SshSession {
         let shell = shells.get(&self.id)
             .ok_or_else(|| Error::Ssh("Shell not started".into()))?;
 
-        let mut shell = shell.lock().await;
+        let shell = shell.lock().await;
         shell.channel.data(data.as_bytes()).await?;
         Ok(())
     }
@@ -258,7 +275,7 @@ impl SshSession {
         remote_host: &str,
         remote_port: u32,
     ) -> Result<Channel<russh::client::Msg>> {
-        let mut client = self.client.lock().await;
+        let client = self.client.lock().await;
         let handle = client.handle();
         let channel = handle
             .channel_open_direct_tcpip(

@@ -9,9 +9,17 @@
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::Mutex;
-use russh::{client::Handle, Channel, Disconnect, Preferred};
+use russh::{
+    client::{AuthResult, Handle},
+    Channel, Disconnect, Preferred,
+};
 use russh::kex;
-use russh::keys::{PrivateKeyWithHashAlg, PublicKey, decode_secret_key};
+use russh::keys::{
+    agent::client::{AgentClient, AgentStream},
+    decode_secret_key,
+    PrivateKeyWithHashAlg,
+    PublicKey,
+};
 
 use super::HostConfig;
 use super::command::CommandResult;
@@ -281,7 +289,7 @@ impl SshClient {
                 handle.authenticate_publickey(&self.config.user, key_with_alg).await?
             }
             "agent" => {
-                return Err(Error::SshAuth("SSH agent auth not yet implemented".into()));
+                authenticate_with_agent(&mut handle, &self.config.user).await?
             }
             _ => return Err(Error::SshAuth(format!("Unknown auth method: {}", self.config.auth_method))),
         };
@@ -388,4 +396,61 @@ fn load_private_key(path: &str, passphrase: Option<&str>) -> Result<russh::keys:
     };
 
     Ok(key)
+}
+
+type DynamicAgentClient = AgentClient<Box<dyn AgentStream + Send + Unpin + 'static>>;
+
+pub(super) async fn authenticate_with_agent(
+    handle: &mut Handle<ClientHandler>,
+    user: &str,
+) -> Result<AuthResult> {
+    let mut agent = connect_ssh_agent().await?;
+    let identities = agent.request_identities().await.map_err(|e| {
+        Error::SshAuth(format!("SSH agent identity lookup failed: {}", e))
+    })?;
+
+    if identities.is_empty() {
+        return Err(Error::SshAuth("SSH agent has no identities loaded".into()));
+    }
+
+    let hash_alg = handle.best_supported_rsa_hash().await?.flatten();
+    let mut last_result = None;
+
+    for identity in identities {
+        let result = handle
+            .authenticate_publickey_with(user.to_string(), identity, hash_alg, &mut agent)
+            .await
+            .map_err(|e| Error::SshAuth(format!("SSH agent signing failed: {}", e)))?;
+
+        if result.success() {
+            return Ok(result);
+        }
+        last_result = Some(result);
+    }
+
+    Ok(last_result.expect("agent identities were checked before authentication"))
+}
+
+#[cfg(unix)]
+async fn connect_ssh_agent() -> Result<DynamicAgentClient> {
+    let agent = AgentClient::connect_env()
+        .await
+        .map_err(|e| Error::SshAuth(format!("SSH agent unavailable: {}", e)))?;
+    Ok(agent.dynamic())
+}
+
+#[cfg(windows)]
+async fn connect_ssh_agent() -> Result<DynamicAgentClient> {
+    const WINDOWS_OPENSSH_AGENT_PIPE: &str = r"\\.\pipe\openssh-ssh-agent";
+
+    let pipe = std::env::var("SSH_AUTH_SOCK")
+        .unwrap_or_else(|_| WINDOWS_OPENSSH_AGENT_PIPE.to_string());
+
+    match AgentClient::connect_named_pipe(&pipe).await {
+        Ok(agent) => Ok(agent.dynamic()),
+        Err(e) => {
+            log::debug!("Windows OpenSSH agent pipe unavailable: {}", e);
+            Ok(AgentClient::connect_pageant().await.dynamic())
+        }
+    }
 }

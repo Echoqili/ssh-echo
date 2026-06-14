@@ -34,12 +34,12 @@ pub struct SystemMetrics {
 ///
 /// 通过 SSH 通道执行命令采集 /proc 数据
 pub struct RemoteMonitor {
-    host: String,
+    _host: String,
 }
 
 impl RemoteMonitor {
     pub fn new(host: String) -> Self {
-        Self { host }
+        Self { _host: host }
     }
 
     /// 采集一次系统指标

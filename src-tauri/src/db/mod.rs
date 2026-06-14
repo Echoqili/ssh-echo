@@ -13,9 +13,14 @@ use std::time::Instant;
 use tokio::sync::Mutex;
 use tauri::{AppHandle, State};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use uuid::Uuid;
 use crate::{Error, Result};
-use crate::ssh::SshState;
+use crate::ssh::{
+    audit::{AuditCategory, AuditRecord, AuditStatus},
+    record_audit,
+    SshState,
+};
 
 pub mod cancel;
 pub mod history;
@@ -39,6 +44,7 @@ pub enum DbType {
 
 /// SSH 隧道配置
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SshTunnelConfig {
     /// SSH 会话 ID（来自 SshState）
     pub ssh_session_id: String,
@@ -50,6 +56,7 @@ pub struct SshTunnelConfig {
 
 /// 数据库连接配置
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DbConnectionConfig {
     pub name: String,
     pub db_type: DbType,
@@ -80,6 +87,7 @@ pub struct DbManager {
 
 /// 列信息
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ColumnInfo {
     pub name: String,
     pub data_type: String,
@@ -90,6 +98,7 @@ pub struct ColumnInfo {
 
 /// 表信息
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct TableInfo {
     pub name: String,
     pub schema: Option<String>,
@@ -99,6 +108,7 @@ pub struct TableInfo {
 
 /// 查询结果
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct QueryResult {
     pub columns: Vec<String>,
     pub rows: Vec<Vec<serde_json::Value>>,
@@ -142,6 +152,35 @@ impl DbConnection {
 
 // ============ Tauri Commands ============
 
+async fn audit_db(
+    ssh_state: &SshState,
+    config: Option<&DbConnectionConfig>,
+    conn_id: Option<&str>,
+    action: &str,
+    status: AuditStatus,
+    summary: impl Into<String>,
+    details: serde_json::Value,
+) {
+    let mut details = details;
+    if let Some(conn_id) = conn_id {
+        if let Some(obj) = details.as_object_mut() {
+            obj.insert("connId".into(), json!(conn_id));
+        }
+    }
+
+    let mut record = AuditRecord::new(AuditCategory::Database, action, status, summary)
+        .details(details);
+
+    if let Some(config) = config {
+        record = record.host(config.host.clone()).username(config.username.clone());
+        if let Some(tunnel) = &config.ssh_tunnel {
+            record = record.session(tunnel.ssh_session_id.clone());
+        }
+    }
+
+    record_audit(&ssh_state.audit, record).await;
+}
+
 /// 连接数据库
 #[tauri::command]
 pub async fn db_connect(
@@ -149,49 +188,96 @@ pub async fn db_connect(
     manager: State<'_, DbManager>,
     config: DbConnectionConfig,
 ) -> Result<String> {
+    let started = Instant::now();
+    let audit_config = config.clone();
     let conn_id = Uuid::new_v4().to_string();
 
-    // 1. 启动 SSH 隧道（如果配置了）
-    let tunnel_handle = if let Some(tunnel_cfg) = &config.ssh_tunnel {
-        log::info!(
-            "🔒 Starting SSH tunnel via session {} for {}:{}",
-            &tunnel_cfg.ssh_session_id[..8],
-            tunnel_cfg.remote_host,
-            tunnel_cfg.remote_port
-        );
-        let handle = tunnel::start(&ssh_state, tunnel_cfg).await?;
-        Some(handle)
-    } else {
-        None
-    };
+    let result: Result<String> = async {
+        // 1. 启动 SSH 隧道（如果配置了）
+        let tunnel_handle = if let Some(tunnel_cfg) = &config.ssh_tunnel {
+            log::info!(
+                "🔒 Starting SSH tunnel via session {} for {}:{}",
+                &tunnel_cfg.ssh_session_id[..8],
+                tunnel_cfg.remote_host,
+                tunnel_cfg.remote_port
+            );
+            let handle = tunnel::start(&ssh_state, tunnel_cfg).await?;
+            Some(handle)
+        } else {
+            None
+        };
 
-    // 2. 构建 sqlx 连接 URL（隧道模式下指向 127.0.0.1:local_port）
-    let url = build_connection_url(&config, tunnel_handle.as_ref().map(|h| h.local_addr))?;
+        // 2. 构建 sqlx 连接 URL（隧道模式下指向 127.0.0.1:local_port）
+        let url = build_connection_url(&config, tunnel_handle.as_ref().map(|h| h.local_addr))?;
 
-    // 3. 创建连接池
-    let pool = sqlx::mysql::MySqlPoolOptions::new()
-        .max_connections(5)
-        .acquire_timeout(std::time::Duration::from_secs(10))
-        .connect(&url)
-        .await
-        .map_err(|e| {
-            // 连接失败时主动 drop 隧道
-            Error::Database(format!("MySQL connect failed: {}", e))
-        })?;
+        // 3. 创建连接池
+        let pool = sqlx::mysql::MySqlPoolOptions::new()
+            .max_connections(5)
+            .acquire_timeout(std::time::Duration::from_secs(10))
+            .connect(&url)
+            .await
+            .map_err(|e| {
+                // 连接失败时主动 drop 隧道
+                Error::Database(format!("MySQL connect failed: {}", e))
+            })?;
 
-    // 4. 组装并存储
-    let conn_name = config.name.clone();
-    let conn = Arc::new(DbConnection {
-        id: conn_id.clone(),
-        config,
-        pool,
-        created_at: chrono::Utc::now(),
-        tunnel: tunnel_handle,
-    });
+        // 4. 组装并存储
+        let conn_name = config.name.clone();
+        let conn = Arc::new(DbConnection {
+            id: conn_id.clone(),
+            config,
+            pool,
+            created_at: chrono::Utc::now(),
+            tunnel: tunnel_handle,
+        });
 
-    manager.add(conn).await;
-    log::info!("✅ Database connected: {} ({})", conn_id, conn_name);
-    Ok(conn_id)
+        manager.add(conn).await;
+        log::info!("✅ Database connected: {} ({})", conn_id, conn_name);
+        Ok(conn_id.clone())
+    }
+    .await;
+
+    match &result {
+        Ok(id) => {
+            audit_db(
+                &ssh_state,
+                Some(&audit_config),
+                Some(id),
+                "connect",
+                AuditStatus::Success,
+                format!("Connected database {}", audit_config.name),
+                json!({
+                    "dbType": audit_config.db_type,
+                    "database": audit_config.database,
+                    "port": audit_config.port,
+                    "durationMs": started.elapsed().as_millis() as u64,
+                    "sshTunnel": audit_config.ssh_tunnel.is_some(),
+                }),
+            )
+            .await;
+        }
+        Err(e) => {
+            audit_db(
+                &ssh_state,
+                Some(&audit_config),
+                None,
+                "connect",
+                AuditStatus::Failure,
+                format!("Failed to connect database {}", audit_config.name),
+                json!({
+                    "dbType": audit_config.db_type,
+                    "database": audit_config.database,
+                    "port": audit_config.port,
+                    "durationMs": started.elapsed().as_millis() as u64,
+                    "sshTunnel": audit_config.ssh_tunnel.is_some(),
+                    "error": e.to_string(),
+                }),
+            )
+            .await;
+        }
+    }
+
+    result
 }
 
 /// 测试连接（不写入连接管理器）
@@ -204,48 +290,84 @@ pub async fn db_test_connection(
     config: DbConnectionConfig,
 ) -> Result<u64> {
     let start = Instant::now();
+    let audit_config = config.clone();
 
-    // 1. 启动 SSH 隧道（如果配置了）
-    let tunnel_handle = if let Some(tunnel_cfg) = &config.ssh_tunnel {
-        Some(tunnel::start(&ssh_state, tunnel_cfg).await?)
-    } else {
-        None
-    };
+    let result: Result<u64> = async {
+        // 1. 启动 SSH 隧道（如果配置了）
+        let tunnel_handle = if let Some(tunnel_cfg) = &config.ssh_tunnel {
+            Some(tunnel::start(&ssh_state, tunnel_cfg).await?)
+        } else {
+            None
+        };
 
-    // 2. 构建 URL
-    let url = build_connection_url(&config, tunnel_handle.as_ref().map(|h| h.local_addr))?;
+        // 2. 构建 URL
+        let url = build_connection_url(&config, tunnel_handle.as_ref().map(|h| h.local_addr))?;
 
-    // 3. 单次连接 + ping（不缓存）
-    let pool = sqlx::mysql::MySqlPoolOptions::new()
-        .max_connections(1)
-        .acquire_timeout(std::time::Duration::from_secs(5))
-        .connect(&url)
-        .await
-        .map_err(|e| Error::Database(format!("Connection failed: {}", e)))?;
+        // 3. 单次连接 + ping（不缓存）
+        let pool = sqlx::mysql::MySqlPoolOptions::new()
+            .max_connections(1)
+            .acquire_timeout(std::time::Duration::from_secs(5))
+            .connect(&url)
+            .await
+            .map_err(|e| Error::Database(format!("Connection failed: {}", e)))?;
 
-    let ping_result = sqlx::query("SELECT 1")
-        .execute(&pool)
-        .await
-        .map_err(|e| Error::Database(format!("Ping failed: {}", e)));
+        let ping_result = sqlx::query("SELECT 1")
+            .execute(&pool)
+            .await
+            .map_err(|e| Error::Database(format!("Ping failed: {}", e)));
 
-    // 立即关闭（不进入 manager）
-    pool.close().await;
-    // tunnel_handle drop 时自动关闭
+        // 立即关闭（不进入 manager）
+        pool.close().await;
+        // tunnel_handle drop 时自动关闭
 
-    ping_result?;
-    Ok(start.elapsed().as_millis() as u64)
+        ping_result?;
+        Ok(start.elapsed().as_millis() as u64)
+    }
+    .await;
+
+    audit_db(
+        &ssh_state,
+        Some(&audit_config),
+        None,
+        "test_connection",
+        if result.is_ok() { AuditStatus::Success } else { AuditStatus::Failure },
+        format!("Test database connection {}", audit_config.name),
+        json!({
+            "dbType": audit_config.db_type,
+            "database": audit_config.database,
+            "port": audit_config.port,
+            "durationMs": start.elapsed().as_millis() as u64,
+            "sshTunnel": audit_config.ssh_tunnel.is_some(),
+            "error": result.as_ref().err().map(|e| e.to_string()),
+        }),
+    )
+    .await;
+
+    result
 }
 
 /// 断开数据库连接
 #[tauri::command]
 pub async fn db_disconnect(
+    ssh_state: State<'_, SshState>,
     manager: State<'_, DbManager>,
     conn_id: String,
 ) -> Result<()> {
     let conn = manager.remove(&conn_id).await
         .ok_or_else(|| Error::Other(format!("Connection not found: {}", conn_id)))?;
+    let audit_config = conn.config.clone();
     conn.close().await;
     log::info!("✅ Database disconnected: {}", conn_id);
+    audit_db(
+        &ssh_state,
+        Some(&audit_config),
+        Some(&conn_id),
+        "disconnect",
+        AuditStatus::Success,
+        format!("Disconnected database {}", audit_config.name),
+        json!({ "dbType": audit_config.db_type, "database": audit_config.database }),
+    )
+    .await;
     Ok(())
 }
 
@@ -361,10 +483,13 @@ pub async fn db_describe_table(
 /// 执行 SQL（自动判断查询/非查询）
 #[tauri::command]
 pub async fn db_execute(
+    ssh_state: State<'_, SshState>,
     manager: State<'_, DbManager>,
+    cancel_registry: State<'_, cancel::SharedRegistry>,
     history: State<'_, history::HistoryManager>,
     conn_id: String,
     sql: String,
+    query_id: Option<String>,
 ) -> Result<QueryResult> {
     let conn = manager.get(&conn_id).await
         .ok_or_else(|| Error::Other(format!("Connection not found: {}", conn_id)))?;
@@ -381,15 +506,38 @@ pub async fn db_execute(
         || lower.starts_with("explain")
         || lower.starts_with("with");
 
+    let query_id = query_id.unwrap_or_else(|| Uuid::new_v4().to_string());
+    let mut mysql_conn = conn.pool.acquire().await
+        .map_err(|e| Error::Database(format!("Acquire connection failed: {}", e)))?;
+    let backend_pid = mysql_connection_id(&mut mysql_conn).await.ok();
+    let ssh_session = conn
+        .config
+        .ssh_tunnel
+        .as_ref()
+        .map(|tunnel| tunnel.ssh_session_id.clone())
+        .unwrap_or_default();
+
+    {
+        let mut registry = cancel_registry.lock().await;
+        registry.register(cancel::ActiveQuery {
+            id: query_id.clone(),
+            db_type: conn.config.db_type,
+            conn_id: conn_id.clone(),
+            query: sql.clone(),
+            started_at: chrono::Utc::now().timestamp_millis().max(0) as u64,
+            ssh_session,
+            backend_pid,
+        });
+    }
+
     // 执行 + 记录历史
-    let result: Result<QueryResult> = (|| async {
-        if is_query {
-            run_query(&conn.pool, &sql).await
-        } else {
-            run_execute(&conn.pool, &sql).await
-        }
-    })()
-    .await;
+    let result: Result<QueryResult> = if is_query {
+        run_query(&mut mysql_conn, &sql).await
+    } else {
+        run_execute(&mut mysql_conn, &sql).await
+    };
+
+    cancel_registry.lock().await.complete(&query_id);
 
     let elapsed = start.elapsed().as_millis() as u64;
     let _ = history.add(history::HistoryEntry {
@@ -405,11 +553,109 @@ pub async fn db_execute(
         row_count: result.as_ref().map(|r| r.affected_rows).unwrap_or(0),
     }).await;
 
+    audit_db(
+        &ssh_state,
+        Some(&conn.config),
+        Some(&conn_id),
+        "execute",
+        if result.is_ok() { AuditStatus::Success } else { AuditStatus::Failure },
+        history::summarize_sql(&sql),
+        json!({
+            "dbType": conn.config.db_type,
+            "database": conn.config.database,
+            "queryId": query_id,
+            "isQuery": is_query,
+            "durationMs": elapsed,
+            "rowCount": result.as_ref().map(|r| if r.is_query { r.rows.len() as u64 } else { r.affected_rows }).unwrap_or(0),
+            "error": result.as_ref().err().map(|e| e.to_string()),
+        }),
+    )
+    .await;
+
     result
 }
 
-/// 查询语句（SELECT/SHOW/...）
-async fn run_query(pool: &sqlx::MySqlPool, sql: &str) -> Result<QueryResult> {
+/// Cancel an active SQL query by query id.
+#[tauri::command]
+pub async fn db_cancel_query(
+    ssh_state: State<'_, SshState>,
+    manager: State<'_, DbManager>,
+    cancel_registry: State<'_, cancel::SharedRegistry>,
+    query_id: String,
+) -> Result<()> {
+    let active = {
+        let registry = cancel_registry.lock().await;
+        registry
+            .get(&query_id)
+            .ok_or_else(|| Error::Other(format!("Active query not found: {}", query_id)))?
+    };
+
+    let backend_pid = active
+        .backend_pid
+        .ok_or_else(|| Error::Database("Active query has no database connection id".into()))?;
+
+    if active.db_type != DbType::MySQL {
+        return Err(Error::Database(format!(
+            "Query cancellation is not implemented for {:?}",
+            active.db_type
+        )));
+    }
+
+    let conn = manager
+        .get(&active.conn_id)
+        .await
+        .ok_or_else(|| Error::Other(format!("Connection not found: {}", active.conn_id)))?;
+    let command = cancel::cancel_command(active.db_type, &backend_pid);
+
+    sqlx::query(&command)
+        .execute(&conn.pool)
+        .await
+        .map_err(|e| Error::Database(format!("Cancel query failed: {}", e)))?;
+
+    log::info!(
+        "Requested cancellation for db query {} on connection {}",
+        active.id,
+        active.conn_id
+    );
+
+    audit_db(
+        &ssh_state,
+        Some(&conn.config),
+        Some(&active.conn_id),
+        "cancel_query",
+        AuditStatus::Success,
+        "Requested database query cancellation",
+        json!({
+            "dbType": active.db_type,
+            "queryId": active.id,
+            "backendPid": backend_pid,
+        }),
+    )
+    .await;
+
+    Ok(())
+}
+
+async fn mysql_connection_id(
+    conn: &mut sqlx::pool::PoolConnection<sqlx::MySql>,
+) -> Result<String> {
+    use sqlx::Row;
+
+    let row = sqlx::query("SELECT CONNECTION_ID()")
+        .fetch_one(&mut **conn)
+        .await
+        .map_err(|e| Error::Database(format!("Read connection id failed: {}", e)))?;
+    let id = row
+        .try_get::<u64, _>(0)
+        .map_err(|e| Error::Database(format!("Parse connection id failed: {}", e)))?;
+
+    Ok(id.to_string())
+}
+
+async fn run_query(
+    conn: &mut sqlx::pool::PoolConnection<sqlx::MySql>,
+    sql: &str,
+) -> Result<QueryResult> {
     use sqlx::Column;
     use sqlx::Row;
     use sqlx::TypeInfo;
@@ -417,7 +663,7 @@ async fn run_query(pool: &sqlx::MySqlPool, sql: &str) -> Result<QueryResult> {
 
     let start = Instant::now();
     let rows = sqlx::query(sql)
-        .fetch_all(pool)
+        .fetch_all(&mut **conn)
         .await
         .map_err(|e| Error::Database(format!("Query failed: {}", e)))?;
 
@@ -473,10 +719,13 @@ async fn run_query(pool: &sqlx::MySqlPool, sql: &str) -> Result<QueryResult> {
 }
 
 /// 非查询语句（INSERT/UPDATE/DELETE/...）
-async fn run_execute(pool: &sqlx::MySqlPool, sql: &str) -> Result<QueryResult> {
+async fn run_execute(
+    conn: &mut sqlx::pool::PoolConnection<sqlx::MySql>,
+    sql: &str,
+) -> Result<QueryResult> {
     let start = Instant::now();
     let result = sqlx::query(sql)
-        .execute(pool)
+        .execute(&mut **conn)
         .await
         .map_err(|e| Error::Database(format!("Execute failed: {}", e)))?;
 
@@ -570,4 +819,54 @@ fn urlencoding(s: &str) -> String {
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod serde_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn db_connection_config_accepts_frontend_camel_case() {
+        let config: DbConnectionConfig = serde_json::from_value(json!({
+            "name": "prod",
+            "dbType": "mysql",
+            "host": "127.0.0.1",
+            "port": 3306,
+            "username": "root",
+            "password": "secret",
+            "database": "app",
+            "sshTunnel": {
+                "sshSessionId": "s1",
+                "remoteHost": "10.0.0.10",
+                "remotePort": 3306
+            }
+        }))
+        .unwrap();
+
+        assert_eq!(config.db_type, DbType::MySQL);
+        let tunnel = config.ssh_tunnel.unwrap();
+        assert_eq!(tunnel.ssh_session_id, "s1");
+        assert_eq!(tunnel.remote_host, "10.0.0.10");
+    }
+
+    #[test]
+    fn query_result_serializes_for_frontend_camel_case() {
+        let result = QueryResult {
+            columns: vec!["id".into()],
+            rows: vec![vec![json!(1)]],
+            affected_rows: 0,
+            execution_time_ms: 12,
+            is_query: true,
+            last_insert_id: Some(9),
+            warning: None,
+        };
+
+        let serialized = serde_json::to_value(result).unwrap();
+        assert_eq!(serialized["affectedRows"], 0);
+        assert_eq!(serialized["executionTimeMs"], 12);
+        assert_eq!(serialized["isQuery"], true);
+        assert_eq!(serialized["lastInsertId"], 9);
+        assert!(serialized.get("affected_rows").is_none());
+    }
 }

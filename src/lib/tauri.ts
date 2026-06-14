@@ -12,7 +12,7 @@ export const sshApi = {
   disconnect: (sessionId: string) =>
     invoke<void>("ssh_disconnect", { sessionId }),
   execute: (sessionId: string, command: string) =>
-    invoke<string>("ssh_execute", { sessionId, command }),
+    invoke<CommandResult>("ssh_execute", { sessionId, command }),
   /** 启动 PTY Shell（实时数据流） */
   startShell: (sessionId: string, cols: number, rows: number) =>
     invoke<void>("ssh_start_shell", { sessionId, cols, rows }),
@@ -28,11 +28,41 @@ export const sshApi = {
   autocomplete: (query: string, limit = 20) =>
     invoke<Suggestion[]>("ssh_autocomplete", { query, limit }),
   /** 记录命令到历史 */
-  recordCommand: (command: string) =>
-    invoke<void>("ssh_record_command", { command }),
+  recordCommand: (command: string, sessionId?: string) =>
+    invoke<void>("ssh_record_command", { command, sessionId }),
   /** 搜索历史 */
   searchHistory: (query: string, limit = 50) =>
     invoke<HistoryEntry[]>("ssh_search_history", { query, limit }),
+  /** 列出结构化活动日志 */
+  auditList: (filter?: AuditFilter) =>
+    invoke<AuditEvent[]>("ssh_audit_list", { filter }),
+  /** 清空结构化活动日志 */
+  auditClear: () => invoke<void>("ssh_audit_clear"),
+  /** 开始终端录制 */
+  recordingStart: (sessionId: string) =>
+    invoke<TerminalRecordingSummary>("ssh_recording_start", { sessionId }),
+  /** 停止终端录制 */
+  recordingStop: (sessionId: string) =>
+    invoke<TerminalRecording>("ssh_recording_stop", { sessionId }),
+  /** 列出终端录制 */
+  recordingList: () =>
+    invoke<TerminalRecordingSummary[]>("ssh_recording_list"),
+  /** 读取终端录制 */
+  recordingGet: (recordingId: string) =>
+    invoke<TerminalRecording>("ssh_recording_get", { recordingId }),
+  /** 删除终端录制 */
+  recordingDelete: (recordingId: string) =>
+    invoke<void>("ssh_recording_delete", { recordingId }),
+  /** 导出终端录制为 asciicast v2 */
+  recordingExportAsciicast: (recordingId: string, width = 120, height = 32) =>
+    invoke<string>("ssh_recording_export_asciicast", {
+      recordingId,
+      width,
+      height,
+    }),
+  /** 查询会话是否正在录制 */
+  recordingIsActive: (sessionId: string) =>
+    invoke<boolean>("ssh_recording_is_active", { sessionId }),
   /** 列出已知主机 */
   listKnownHosts: () => invoke<KnownHost[]>("ssh_list_known_hosts"),
   /** 移除已知主机 */
@@ -56,8 +86,7 @@ export const dbApi = {
   testConnection: (config: DbConnectionConfig) =>
     invoke<number>("db_test_connection", { config }),
   /** 断开数据库连接 */
-  disconnect: (connId: string) =>
-    invoke<void>("db_disconnect", { connId }),
+  disconnect: (connId: string) => invoke<void>("db_disconnect", { connId }),
   /** 列出所有数据库 */
   listDatabases: (connId: string) =>
     invoke<string[]>("db_list_databases", { connId }),
@@ -68,8 +97,11 @@ export const dbApi = {
   describeTable: (connId: string, database: string, table: string) =>
     invoke<ColumnInfo[]>("db_describe_table", { connId, database, table }),
   /** 执行 SQL（自动判断查询/非查询） */
-  execute: (connId: string, sql: string) =>
-    invoke<QueryResult>("db_execute", { connId, sql }),
+  execute: (connId: string, sql: string, queryId?: string) =>
+    invoke<QueryResult>("db_execute", { connId, sql, queryId }),
+  /** 鍙栨秷姝ｅ湪鎵ц鐨?SQL */
+  cancelQuery: (queryId: string) =>
+    invoke<void>("db_cancel_query", { queryId }),
   /** 列出所有活跃连接 ID */
   listConnections: () => invoke<string[]>("db_list_connections"),
 
@@ -133,11 +165,19 @@ export interface SshSession {
   createdAt: number;
 }
 
+export interface CommandResult {
+  stdout: string;
+  stderr: string;
+  exitCode: number;
+  durationMs: number;
+}
+
 export interface HostConfig {
   name: string;
   host: string;
   port: number;
   user: string;
+  authMethod?: "password" | "publickey" | "agent";
   identityFile?: string;
 }
 
@@ -176,6 +216,64 @@ export interface HistoryEntry {
   command: string;
   timestamp: string;
   exitCode: number;
+}
+
+export type AuditCategory =
+  | "connection"
+  | "command"
+  | "shell"
+  | "file"
+  | "database"
+  | "security"
+  | "system";
+
+export type AuditStatus = "started" | "success" | "failure" | "info";
+
+export interface AuditEvent {
+  id: number;
+  timestamp: number;
+  category: AuditCategory;
+  action: string;
+  status: AuditStatus;
+  sessionId?: string;
+  host?: string;
+  username?: string;
+  summary: string;
+  details?: Record<string, unknown>;
+  durationMs?: number;
+}
+
+export interface AuditFilter {
+  sessionId?: string;
+  category?: AuditCategory;
+  status?: AuditStatus;
+  query?: string;
+  limit?: number;
+}
+
+export type RecordingStatus = "active" | "completed";
+
+export interface RecordingFrame {
+  offsetMs: number;
+  stream: "output";
+  data: string;
+}
+
+export interface TerminalRecordingSummary {
+  id: string;
+  sessionId: string;
+  host: string;
+  username: string;
+  startedAt: number;
+  endedAt?: number;
+  durationMs: number;
+  bytes: number;
+  frameCount: number;
+  status: RecordingStatus;
+}
+
+export interface TerminalRecording extends TerminalRecordingSummary {
+  frames: RecordingFrame[];
 }
 
 export interface KnownHost {
