@@ -23,6 +23,7 @@ pub mod mcp;
 pub mod crypto;
 pub mod config;
 pub mod ssh_keys;
+pub mod connection;
 pub mod error;
 pub mod import;
 
@@ -79,6 +80,10 @@ pub fn run() {
             ssh::ssh_auto_import,
             ssh::ssh_import_dbeaver,
             ssh::ssh_import_datagrip,
+            ssh::ssh_list_port_forwards,
+            ssh::ssh_add_local_forward,
+            ssh::ssh_add_dynamic_forward,
+            ssh::ssh_stop_port_forward,
             sftp::sftp_list_dir,
             sftp::sftp_read_file,
             sftp::sftp_write_file,
@@ -108,6 +113,9 @@ pub fn run() {
             docker::docker_remove_image,
             docker::docker_check_available,
             docker::docker_system_info,
+            connection::connection_save,
+            connection::connection_load,
+            connection::connection_has_store,
         ])
         // 应用初始化
         .setup(|app| {
@@ -132,6 +140,7 @@ pub fn run() {
             ssh_keys::register_commands(&app_handle)?;
             crypto::register_commands(&app_handle)?;
             config::register_commands(&app_handle)?;
+            connection::register_commands(&app_handle)?;
 
             // 初始化数据库管理器 + SQL 历史
             app.manage(db::DbManager::new());

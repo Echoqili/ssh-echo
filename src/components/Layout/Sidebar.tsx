@@ -5,6 +5,7 @@ import {
   FolderOpen,
   Database,
   Container,
+  Network,
   ShieldCheck,
   Settings,
 } from "lucide-react";
@@ -28,6 +29,7 @@ export function Sidebar() {
     { to: "/sftp", icon: FolderOpen, label: t("nav.sftp") },
     { to: "/database", icon: Database, label: t("nav.database") },
     { to: "/docker", icon: Container, label: t("nav.docker") },
+    { to: "/forward", icon: Network, label: t("nav.forward") },
     { to: "/audit", icon: ShieldCheck, label: t("nav.audit") },
     { to: "/settings", icon: Settings, label: t("nav.settings") },
   ];

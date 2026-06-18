@@ -74,6 +74,40 @@ export const sshApi = {
   importDbeaver: () => invoke<ImportResult | null>("ssh_import_dbeaver"),
   /** 导入 DataGrip */
   importDatagrip: () => invoke<ImportResult | null>("ssh_import_datagrip"),
+  /** 列出端口转发规则 */
+  listPortForwards: () => invoke<ForwardRule[]>("ssh_list_port_forwards"),
+  /** 创建本地端口转发 */
+  addLocalForward: (
+    sessionId: string,
+    localBind: string,
+    remoteHost: string,
+    remotePort: number,
+  ) =>
+    invoke<ForwardRule>("ssh_add_local_forward", {
+      sessionId,
+      localBind,
+      remoteHost,
+      remotePort,
+    }),
+  /** 创建动态 SOCKS5 转发 */
+  addDynamicForward: (sessionId: string, localBind: string) =>
+    invoke<ForwardRule>("ssh_add_dynamic_forward", { sessionId, localBind }),
+  /** 停止端口转发 */
+  stopPortForward: (ruleId: string) =>
+    invoke<void>("ssh_stop_port_forward", { ruleId }),
+};
+
+// ============= Connection =============
+
+export const connectionApi = {
+  /** 保存加密连接配置 */
+  save: (configs: SavedConnection[], masterPassword: string) =>
+    invoke<void>("connection_save", { configs, masterPassword }),
+  /** 加载加密连接配置 */
+  load: (masterPassword: string) =>
+    invoke<SavedConnection[]>("connection_load", { masterPassword }),
+  /** 检查是否已保存过配置 */
+  hasStore: () => invoke<boolean>("connection_has_store"),
 };
 
 // ============= Database =============
@@ -443,4 +477,32 @@ export interface DockerContainerStats {
   netIo: string;
   blockIo: string;
   pids: number;
+}
+
+// ============= Port Forward Types =============
+
+export type ForwardKind = "local" | "remote" | "dynamic";
+
+export interface ForwardRule {
+  id: string;
+  kind: ForwardKind;
+  localAddr: string;
+  remoteAddr: string;
+  sessionId: string;
+  active: boolean;
+}
+
+// ============= Connection Types =============
+
+export interface SavedConnection {
+  id: string;
+  name: string;
+  host: string;
+  port: number;
+  user: string;
+  authMethod: "password" | "publickey" | "agent";
+  password?: string;
+  identityFile?: string;
+  passphrase?: string;
+  tags: string[];
 }

@@ -34,6 +34,7 @@ pub use config_parser::{SshConfig, HostConfig};
 pub use history::{CommandHistory, HistoryEntry};
 use audit::{AuditCategory, AuditFilter, AuditLog, AuditRecord, AuditStatus};
 use recording::{RecordingStore, TerminalRecording, TerminalRecordingSummary};
+use port_forward::{ForwardRule, PortForwardManager};
 
 /// 应用状态：会话 + 自动补全 + 历史
 pub struct SshState {
@@ -42,6 +43,7 @@ pub struct SshState {
     pub history: Arc<RwLock<history::CommandHistory>>,
     pub audit: Arc<AuditLog>,
     pub recordings: Arc<RecordingStore>,
+    pub forwards: Arc<PortForwardManager>,
 }
 
 impl SshState {
@@ -52,9 +54,10 @@ impl SshState {
         Self {
             sessions,
             autocomplete: Arc::new(RwLock::new(autocomplete::AutocompleteEngine::new())),
-            history: Arc::new(RwLock::new(history::CommandHistory::new().unwrap_or_default())),
+            history: Arc::new(RwLock::new(CommandHistory::new().unwrap_or_default())),
             audit: Arc::new(AuditLog::new(500)),
             recordings,
+            forwards: Arc::new(PortForwardManager::new()),
         }
     }
 }
@@ -599,4 +602,69 @@ pub async fn ssh_import_dbeaver() -> Result<Option<crate::import::ImportResult>>
 #[tauri::command]
 pub async fn ssh_import_datagrip() -> Result<Option<crate::import::ImportResult>> {
     Ok(crate::import::try_import_datagrip())
+}
+
+/// 列出当前端口转发规则
+#[tauri::command]
+pub async fn ssh_list_port_forwards(
+    state: State<'_, SshState>,
+) -> Result<Vec<ForwardRule>> {
+    Ok(state.forwards.list().await)
+}
+
+/// 创建本地端口转发
+#[tauri::command]
+pub async fn ssh_add_local_forward(
+    state: State<'_, SshState>,
+    session_id: String,
+    local_bind: String,
+    remote_host: String,
+    remote_port: u16,
+) -> Result<ForwardRule> {
+    let session = state.sessions.get(&session_id).await
+        .ok_or_else(|| Error::SessionNotFound(session_id.clone()))?;
+
+    let rule = state.forwards.start_local(
+        &session_id,
+        &local_bind,
+        &remote_host,
+        remote_port,
+        move |host, port| {
+            let session = session.clone();
+            async move { session.open_tunnel(&host, port).await }
+        },
+    ).await?;
+
+    Ok(rule)
+}
+
+/// 创建动态 SOCKS5 转发
+#[tauri::command]
+pub async fn ssh_add_dynamic_forward(
+    state: State<'_, SshState>,
+    session_id: String,
+    local_bind: String,
+) -> Result<ForwardRule> {
+    let session = state.sessions.get(&session_id).await
+        .ok_or_else(|| Error::SessionNotFound(session_id.clone()))?;
+
+    let rule = state.forwards.start_dynamic(
+        &session_id,
+        &local_bind,
+        move |host: String, port: u16| {
+            let session = session.clone();
+            async move { session.open_tunnel(&host, port).await }
+        },
+    ).await?;
+
+    Ok(rule)
+}
+
+/// 停止端口转发
+#[tauri::command]
+pub async fn ssh_stop_port_forward(
+    state: State<'_, SshState>,
+    rule_id: String,
+) -> Result<()> {
+    state.forwards.stop(&rule_id).await
 }

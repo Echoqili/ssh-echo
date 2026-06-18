@@ -12,10 +12,13 @@ import {
   Sparkles,
   Radio,
   Square,
+  Hash,
+  Trash2,
 } from "lucide-react";
 import { Terminal } from "@/components/Terminal/Terminal";
 import { useSessionStore } from "@/stores/sessionStore";
 import { useCommandStore } from "@/stores/commandStore";
+import { useSnippetStore } from "@/stores/snippetStore";
 import { sshApi } from "@/lib/tauri";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { toast } from "sonner";
@@ -38,8 +41,9 @@ import { cn } from "@/lib/utils";
 export function TerminalPage() {
   const { sessionId } = useParams<{ sessionId?: string }>();
   const navigate = useNavigate();
-  const { sessions, removeSession, updateStatus } = useSessionStore();
+  const { sessions, removeSession, updateStatus, setActive } = useSessionStore();
   const { addToHistory } = useCommandStore();
+  const { snippets, add, remove } = useSnippetStore();
 
   // 多标签状态 - 每个标签是一个 sessionId
   const [tabs, setTabs] = useState<string[]>([]);
@@ -49,6 +53,8 @@ export function TerminalPage() {
   const [paletteQuery, setPaletteQuery] = useState("");
   const [recordingActive, setRecordingActive] = useState(false);
   const [recordingBusy, setRecordingBusy] = useState(false);
+  const [snippetOpen, setSnippetOpen] = useState(false);
+  const [snippetForm, setSnippetForm] = useState({ name: "", command: "", tags: "" });
 
   const inputRefs = useRef<Map<string, (data: string) => void>>(new Map());
 
@@ -68,7 +74,8 @@ export function TerminalPage() {
     if (!sessionId) return;
     setTabs((prev) => (prev.includes(sessionId) ? prev : [...prev, sessionId]));
     setActiveTab(sessionId);
-  }, [sessionId]);
+    setActive(sessionId);
+  }, [sessionId, setActive]);
 
   // 页面层只关心关闭事件；终端输出由 Terminal 组件直接写入 xterm。
   useEffect(() => {
@@ -120,10 +127,13 @@ export function TerminalPage() {
     if (activeTab === id) {
       const remaining = tabs.filter((t) => t !== id);
       if (remaining.length > 0) {
-        setActiveTab(remaining[remaining.length - 1]);
-        navigate(`/terminal/${remaining[remaining.length - 1]}`);
+        const next = remaining[remaining.length - 1];
+        setActiveTab(next);
+        setActive(next);
+        navigate(`/terminal/${next}`);
       } else {
         setActiveTab(null);
+        setActive(null);
         navigate("/terminal");
       }
     }
@@ -186,6 +196,7 @@ export function TerminalPage() {
                   key={id}
                   onClick={() => {
                     setActiveTab(id);
+                    setActive(id);
                     navigate(`/terminal/${id}`);
                   }}
                   className={cn(
@@ -245,6 +256,16 @@ export function TerminalPage() {
             )}
           </button>
           <button
+            onClick={() => setSnippetOpen((v) => !v)}
+            className={cn(
+              "flex h-7 w-7 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent",
+              snippetOpen && "bg-accent text-accent-foreground",
+            )}
+            title="快捷命令"
+          >
+            <Hash className="h-3.5 w-3.5" />
+          </button>
+          <button
             onClick={newTab}
             className="flex h-7 w-7 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent"
             title="新建连接"
@@ -253,6 +274,86 @@ export function TerminalPage() {
           </button>
         </div>
       </div>
+
+      {/* Snippets 面板 */}
+      {snippetOpen && (
+        <div className="absolute right-2 top-[2.75rem] z-50 w-72 rounded-md border bg-card p-2 shadow-lg">
+          <div className="mb-2 flex items-center justify-between">
+            <span className="text-xs font-medium">快捷命令</span>
+          </div>
+          <div className="mb-2 space-y-1">
+            <input
+              placeholder="名称"
+              value={snippetForm.name}
+              onChange={(e) => setSnippetForm({ ...snippetForm, name: e.target.value })}
+              className="w-full rounded border bg-transparent px-2 py-1 text-xs outline-none focus:border-primary"
+            />
+            <input
+              placeholder="命令"
+              value={snippetForm.command}
+              onChange={(e) => setSnippetForm({ ...snippetForm, command: e.target.value })}
+              className="w-full rounded border bg-transparent px-2 py-1 text-xs outline-none focus:border-primary"
+            />
+            <input
+              placeholder="标签，用逗号分隔"
+              value={snippetForm.tags}
+              onChange={(e) => setSnippetForm({ ...snippetForm, tags: e.target.value })}
+              className="w-full rounded border bg-transparent px-2 py-1 text-xs outline-none focus:border-primary"
+            />
+            <button
+              onClick={() => {
+                if (!snippetForm.name || !snippetForm.command) return;
+                add({
+                  name: snippetForm.name,
+                  command: snippetForm.command,
+                  tags: snippetForm.tags.split(",").map((t) => t.trim()).filter(Boolean),
+                });
+                setSnippetForm({ name: "", command: "", tags: "" });
+                toast.success("已保存快捷命令");
+              }}
+              disabled={!snippetForm.name || !snippetForm.command}
+              className="w-full rounded bg-primary py-1 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+            >
+              添加
+            </button>
+          </div>
+          <div className="max-h-60 overflow-auto">
+            {snippets.length === 0 ? (
+              <div className="py-2 text-center text-xs text-muted-foreground">暂无快捷命令</div>
+            ) : (
+              snippets.map((s) => (
+                <div
+                  key={s.id}
+                  className="group flex items-center justify-between rounded px-1 py-1 hover:bg-accent"
+                >
+                  <button
+                    onClick={() => {
+                      if (activeTab) {
+                        sshApi.writeShell(activeTab, s.command + "\r");
+                        setSnippetOpen(false);
+                      } else {
+                        toast.error("请先打开终端会话");
+                      }
+                    }}
+                    className="min-w-0 flex-1 text-left text-xs"
+                    title={s.command}
+                  >
+                    <div className="truncate font-medium">{s.name}</div>
+                    <div className="truncate text-[10px] text-muted-foreground">{s.command}</div>
+                  </button>
+                  <button
+                    onClick={() => remove(s.id)}
+                    className="rounded p-1 text-muted-foreground opacity-0 hover:text-red-600 group-hover:opacity-100"
+                    title="删除"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Search bar */}
       {searchOpen && activeTab && (

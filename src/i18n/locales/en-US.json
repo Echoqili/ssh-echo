@@ -5,6 +5,7 @@
     "sftp": "Files",
     "database": "Database",
     "docker": "Docker",
+    "forward": "Forward",
     "audit": "Audit",
     "settings": "Settings"
   },

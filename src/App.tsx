@@ -7,6 +7,7 @@ import { TerminalPage } from "@/pages/TerminalPage";
 import { SftpPage } from "@/pages/SftpPage";
 import { DatabasePage } from "@/pages/DatabasePage";
 import { DockerPage } from "@/pages/DockerPage";
+import { PortForwardPage } from "@/pages/PortForwardPage";
 import { AuditPage } from "@/pages/AuditPage";
 import { SettingsPage } from "@/pages/SettingsPage";
 import { GlobalCommandPalette } from "@/components/CommandPalette/GlobalCommandPalette";
@@ -93,6 +94,7 @@ export default function App() {
           <Route path="sftp/:sessionId?" element={<SftpPage />} />
           <Route path="database/:connId?" element={<DatabasePage />} />
           <Route path="docker/:sessionId?" element={<DockerPage />} />
+          <Route path="forward/:sessionId?" element={<PortForwardPage />} />
           <Route path="audit" element={<AuditPage />} />
           <Route path="settings" element={<SettingsPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />

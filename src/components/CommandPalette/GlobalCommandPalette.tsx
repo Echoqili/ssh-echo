@@ -7,6 +7,7 @@ import {
   FolderOpen,
   Database,
   Container,
+  Network,
   ShieldCheck,
   Settings,
   Plus,
@@ -16,6 +17,8 @@ import {
 } from "lucide-react";
 import { useCommandStore } from "@/stores/commandStore";
 import { useSessionStore } from "@/stores/sessionStore";
+import { useSnippetStore } from "@/stores/snippetStore";
+import { sshApi } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 
 /**
@@ -30,7 +33,8 @@ export function GlobalCommandPalette() {
   const navigate = useNavigate();
 
   const { history, searchHistory, addToHistory } = useCommandStore();
-  const { sessions } = useSessionStore();
+  const { sessions, activeSessionId } = useSessionStore();
+  const { snippets } = useSnippetStore();
 
   // 全局快捷键
   useEffect(() => {
@@ -62,6 +66,7 @@ export function GlobalCommandPalette() {
       { id: "nav:sftp", kind: "nav", label: "SFTP", sub: "/sftp", icon: <FolderOpen className="h-4 w-4" />, action: () => navigate("/sftp") },
       { id: "nav:database", kind: "nav", label: "数据库", sub: "/database", icon: <Database className="h-4 w-4" />, action: () => navigate("/database") },
       { id: "nav:docker", kind: "nav", label: "容器", sub: "/docker", icon: <Container className="h-4 w-4" />, action: () => navigate("/docker") },
+      { id: "nav:forward", kind: "nav", label: "端口转发", sub: "/forward", icon: <Network className="h-4 w-4" />, action: () => navigate("/forward") },
       { id: "nav:audit", kind: "nav", label: "审计", sub: "/audit", icon: <ShieldCheck className="h-4 w-4" />, action: () => navigate("/audit") },
       { id: "nav:settings", kind: "nav", label: "设置", sub: "/settings", icon: <Settings className="h-4 w-4" />, action: () => navigate("/settings") },
       { id: "nav:new", kind: "action", label: "新建 SSH 连接", icon: <Plus className="h-4 w-4" />, action: () => navigate("/") },
@@ -91,14 +96,33 @@ export function GlobalCommandPalette() {
       },
     }));
 
+    const snippetItems: PaletteItem[] = snippets.map((s) => ({
+      id: `snippet:${s.id}`,
+      kind: "snippet",
+      label: s.name,
+      sub: s.command,
+      icon: <Hash className="h-4 w-4 text-purple-500" />,
+      action: async () => {
+        if (activeSessionId) {
+          await sshApi.writeShell(activeSessionId, s.command + "\r");
+        }
+        navigate("/terminal");
+      },
+    }));
+
     const q = query.trim().toLowerCase();
     const filter = (it: PaletteItem) =>
       !q ||
       it.label.toLowerCase().includes(q) ||
       (it.sub?.toLowerCase().includes(q) ?? false);
 
-    return [...navs.filter(filter), ...sessionItems.filter(filter), ...historyItems.filter(filter)];
-  }, [query, history, sessions, navigate, searchHistory, addToHistory]);
+    return [
+      ...navs.filter(filter),
+      ...sessionItems.filter(filter),
+      ...snippetItems.filter(filter),
+      ...historyItems.filter(filter),
+    ];
+  }, [query, history, sessions, snippets, activeSessionId, navigate, searchHistory, addToHistory]);
 
   // 选中项变化时滚动
   useEffect(() => {
@@ -202,7 +226,7 @@ export function GlobalCommandPalette() {
 
 interface PaletteItem {
   id: string;
-  kind: "nav" | "action" | "session" | "history";
+  kind: "nav" | "action" | "session" | "history" | "snippet";
   label: string;
   sub?: string;
   icon?: React.ReactNode;

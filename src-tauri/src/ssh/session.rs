@@ -44,6 +44,7 @@ pub struct SessionManager {
 }
 
 /// SSH 会话（轻量句柄，零拷贝）
+#[derive(Clone)]
 pub struct SshSession {
     id: SessionId,
     client: Arc<Mutex<SshClient>>,
@@ -273,14 +274,14 @@ impl SshSession {
     pub async fn open_tunnel(
         &self,
         remote_host: &str,
-        remote_port: u32,
+        remote_port: u16,
     ) -> Result<Channel<russh::client::Msg>> {
         let client = self.client.lock().await;
         let handle = client.handle();
         let channel = handle
             .channel_open_direct_tcpip(
                 remote_host.to_string(),
-                remote_port,
+                remote_port as u32,
                 "127.0.0.1".to_string(),
                 0,
             )

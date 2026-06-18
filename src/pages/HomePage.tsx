@@ -14,9 +14,12 @@ import {
   Database as DatabaseIcon,
   Container,
   Trash2,
+  Lock,
+  Save,
 } from "lucide-react";
 import { useSessionStore, type Session } from "@/stores/sessionStore";
-import { sshApi, type SshConnectConfig } from "@/lib/tauri";
+import { useConnectionStore } from "@/stores/connectionStore";
+import { sshApi, type SshConnectConfig, type SavedConnection } from "@/lib/tauri";
 import { uuid } from "@/lib/utils";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -34,15 +37,26 @@ export function HomePage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { sessions, addSession, removeSession } = useSessionStore();
+  const { connections, loaded, load, save, add, remove } = useConnectionStore();
   const [open, setOpen] = useState(false);
   const [importing, setImporting] = useState(false);
   const [loading, setLoading] = useState(true);
 
-  // 首次加载 Skeleton 展示（store 同步读取，短延迟让用户感知加载态）
+  // 主密码解锁
+  const [masterPassword, setMasterPassword] = useState("");
+  const [showUnlock, setShowUnlock] = useState(false);
+
+  // 首次加载：检查是否有加密存储
   useEffect(() => {
-    const t = setTimeout(() => setLoading(false), 600);
-    return () => clearTimeout(t);
-  }, []);
+    const init = async () => {
+      const has = await useConnectionStore.getState().hasStore();
+      if (has && !loaded) {
+        setShowUnlock(true);
+      }
+      setTimeout(() => setLoading(false), 600);
+    };
+    init();
+  }, [loaded]);
 
   // 表单状态
   const [form, setForm] = useState<SshConnectConfig>({
@@ -53,31 +67,87 @@ export function HomePage() {
     auth_method: "password",
     password: "",
   });
+  const [saveConnection, setSaveConnection] = useState(true);
 
-  const handleConnect = async () => {
-    if (!form.host || !form.user || !form.name) {
+  const toSshConfig = (input: SavedConnection | SshConnectConfig): SshConnectConfig => {
+    if ("auth_method" in input) return input;
+    return {
+      name: input.name,
+      host: input.host,
+      port: input.port,
+      user: input.user,
+      auth_method: input.authMethod,
+      password: input.password,
+      identity_file: input.identityFile,
+    };
+  };
+
+  const handleConnect = async (config?: SavedConnection) => {
+    const cfg = config
+      ? toSshConfig(config)
+      : {
+          name: form.name,
+          host: form.host,
+          port: form.port,
+          user: form.user,
+          auth_method: form.auth_method,
+          password: form.password ?? undefined,
+          identity_file: form.identity_file ?? undefined,
+        };
+
+    if (!cfg.host || !cfg.user || !cfg.name) {
       toast.error("请填写连接名、主机和用户名");
       return;
     }
+
     try {
-      const sessionId = await sshApi.connect(form);
+      const sessionId = await sshApi.connect(cfg);
       const session: Session = {
         id: sessionId,
-        name: form.name || `${form.user}@${form.host}`,
-        host: form.host,
-        port: form.port,
-        username: form.user,
-        authMethod: form.auth_method,
+        name: cfg.name || `${cfg.user}@${cfg.host}`,
+        host: cfg.host,
+        port: cfg.port,
+        username: cfg.user,
+        authMethod: cfg.auth_method,
         status: "connected",
         createdAt: Date.now(),
         lastActiveAt: Date.now(),
       };
       addSession(session);
+
+      // 保存到加密连接库
+      if (saveConnection && !config && masterPassword) {
+        const saved: SavedConnection = {
+          id: uuid(),
+          name: cfg.name,
+          host: cfg.host,
+          port: cfg.port,
+          user: cfg.user,
+          authMethod: cfg.auth_method as SavedConnection["authMethod"],
+          password: "password" in cfg ? cfg.password : undefined,
+          identityFile: "identity_file" in cfg ? cfg.identity_file : undefined,
+          tags: [],
+        };
+        add(saved);
+        await save(masterPassword);
+      }
+
       setOpen(false);
-      toast.success(`已连接到 ${form.host}`);
+      toast.success(`已连接到 ${cfg.host}`);
       navigate(`/terminal/${sessionId}`);
     } catch (e) {
       toast.error(`连接失败: ${e}`);
+    }
+  };
+
+  const handleUnlock = async () => {
+    if (!masterPassword) return;
+    try {
+      await load(masterPassword);
+      setShowUnlock(false);
+      toast.success("连接库已解锁");
+    } catch (e) {
+      toast.error(`解锁失败: ${e}`);
     }
   };
 
@@ -105,9 +175,21 @@ export function HomePage() {
     }
   };
 
-  const recent = [...sessions]
-    .sort((a, b) => (b.lastActiveAt ?? 0) - (a.lastActiveAt ?? 0))
-    .slice(0, 6);
+  const recent = connections.length > 0
+    ? connections.map((c) => ({
+        id: c.id,
+        name: c.name,
+        host: c.host,
+        port: c.port,
+        username: c.user,
+        authMethod: c.authMethod,
+        status: "disconnected" as const,
+        createdAt: Date.now(),
+        lastActiveAt: Date.now(),
+      }))
+    : [...sessions]
+        .sort((a, b) => (b.lastActiveAt ?? 0) - (a.lastActiveAt ?? 0))
+        .slice(0, 6);
 
   return (
     <div className="h-full overflow-y-auto">
@@ -192,20 +274,74 @@ export function HomePage() {
               role="list"
               aria-label="最近会话"
             >
-              {recent.map((s) => (
-                <SessionCard
-                  key={s.id}
-                  session={s}
-                  onOpen={(path) => navigate(path)}
-                  onRemove={() => {
-                    if (confirm(`删除「${s.name}」?`)) removeSession(s.id);
-                  }}
-                />
-              ))}
+              {recent.map((s) => {
+                const isSaved = connections.some((c) => c.id === s.id);
+                return (
+                  <SessionCard
+                    key={s.id}
+                    session={s}
+                    onOpen={() =>
+                      isSaved
+                        ? handleConnect(connections.find((c) => c.id === s.id)!)
+                        : navigate(`/terminal/${s.id}`)
+                    }
+                    onRemove={() => {
+                      if (isSaved) {
+                        if (confirm(`从连接库删除「${s.name}」?`)) remove(s.id);
+                      } else {
+                        if (confirm(`删除「${s.name}」?`)) removeSession(s.id);
+                      }
+                    }}
+                  />
+                );
+              })}
             </div>
           )}
         </section>
       </div>
+
+      {/* 解锁对话框 */}
+      {showUnlock && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          onClick={() => setShowUnlock(false)}
+        >
+          <div
+            className="w-full max-w-[360px] rounded-lg border bg-card p-6 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-4 flex items-center gap-2">
+              <Lock className="h-5 w-5 text-primary" />
+              <h2 className="text-lg font-semibold">解锁连接库</h2>
+            </div>
+            <p className="mb-3 text-xs text-muted-foreground">
+              连接配置已加密存储，请输入主密码解锁。
+            </p>
+            <input
+              type="password"
+              placeholder="主密码"
+              value={masterPassword}
+              onChange={(e) => setMasterPassword(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && handleUnlock()}
+              className="mb-4 flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus:border-primary"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                onClick={() => setShowUnlock(false)}
+                className="inline-flex h-9 items-center rounded-md border px-4 text-sm transition-colors hover:bg-accent"
+              >
+                跳过
+              </button>
+              <button
+                onClick={handleUnlock}
+                className="inline-flex h-9 items-center rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+              >
+                解锁
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* 新建连接对话框（自定义轻量） */}
       {open && (
@@ -329,6 +465,41 @@ export function HomePage() {
                 </div>
               )}
             </div>
+
+            <div className="mt-4 space-y-3 rounded-md border bg-muted/30 p-3">
+              <div className="flex items-center gap-2">
+                <input
+                  id="save"
+                  type="checkbox"
+                  checked={saveConnection}
+                  onChange={(e) => setSaveConnection(e.target.checked)}
+                  className="h-4 w-4 rounded border-muted"
+                />
+                <label htmlFor="save" className="flex items-center gap-1 text-xs">
+                  <Save className="h-3 w-3" />
+                  保存到加密连接库
+                </label>
+              </div>
+              {saveConnection && (
+                <div className="space-y-1.5">
+                  <label htmlFor="master" className="text-xs font-medium">
+                    主密码（用于加密/解密）
+                  </label>
+                  <input
+                    id="master"
+                    type="password"
+                    placeholder="设置一个主密码"
+                    value={masterPassword}
+                    onChange={(e) => setMasterPassword(e.target.value)}
+                    className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus:border-primary"
+                  />
+                  <p className="text-[10px] text-muted-foreground">
+                    首次使用请设置主密码，之后凭此密码解锁连接库。
+                  </p>
+                </div>
+              )}
+            </div>
+
             <div className="mt-5 flex justify-end gap-2">
               <button
                 onClick={() => setOpen(false)}
@@ -337,8 +508,9 @@ export function HomePage() {
                 取消
               </button>
               <button
-                onClick={handleConnect}
-                className="inline-flex h-9 items-center rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+                onClick={() => handleConnect()}
+                disabled={saveConnection && !masterPassword}
+                className="inline-flex h-9 items-center rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
               >
                 连接
               </button>
@@ -384,13 +556,14 @@ function SessionCard({
   onRemove,
 }: {
   session: Session;
-  onOpen: (path: string) => void;
+  onOpen: () => void;
   onRemove: () => void;
 }) {
+  const navigate = useNavigate();
   return (
     <div className="group rounded-lg border bg-card p-3 transition-colors hover:border-primary/50">
       <button
-        onClick={() => onOpen(`/terminal/${s.id}`)}
+        onClick={onOpen}
         className="flex w-full items-center gap-3 text-left"
       >
         <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-muted">
@@ -408,25 +581,25 @@ function SessionCard({
         <ActionBtn
           icon={<TerminalIcon className="h-3 w-3" />}
           label="终端"
-          onClick={() => onOpen(`/terminal/${s.id}`)}
+          onClick={() => navigate(`/terminal/${s.id}`)}
           ariaLabel={`打开 ${s.name} 的终端`}
         />
         <ActionBtn
           icon={<FolderOpen className="h-3 w-3" />}
           label="SFTP"
-          onClick={() => onOpen(`/sftp/${s.id}`)}
+          onClick={() => navigate(`/sftp/${s.id}`)}
           ariaLabel={`打开 ${s.name} 的 SFTP`}
         />
         <ActionBtn
           icon={<DatabaseIcon className="h-3 w-3" />}
           label="数据库"
-          onClick={() => onOpen(`/database`)}
+          onClick={() => navigate(`/database`)}
           ariaLabel={`打开 ${s.name} 的数据库`}
         />
         <ActionBtn
           icon={<Container className="h-3 w-3" />}
           label="容器"
-          onClick={() => onOpen(`/docker/${s.id}`)}
+          onClick={() => navigate(`/docker/${s.id}`)}
           ariaLabel={`打开 ${s.name} 的容器`}
         />
         <div className="flex-1" />
