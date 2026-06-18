@@ -136,6 +136,44 @@ export const sftpApi = {
     invoke<void>("sftp_remove_dir", { sessionId, path }),
 };
 
+// ============= Docker =============
+
+export const dockerApi = {
+  /** 列出所有容器（包括已停止的） */
+  listContainers: (sessionId: string) =>
+    invoke<DockerContainer[]>("docker_list_containers", { sessionId }),
+  /** 启动容器 */
+  startContainer: (sessionId: string, containerId: string) =>
+    invoke<void>("docker_start_container", { sessionId, containerId }),
+  /** 停止容器 */
+  stopContainer: (sessionId: string, containerId: string) =>
+    invoke<void>("docker_stop_container", { sessionId, containerId }),
+  /** 重启容器 */
+  restartContainer: (sessionId: string, containerId: string) =>
+    invoke<void>("docker_restart_container", { sessionId, containerId }),
+  /** 删除容器（强制） */
+  removeContainer: (sessionId: string, containerId: string) =>
+    invoke<void>("docker_remove_container", { sessionId, containerId }),
+  /** 获取容器日志 */
+  containerLogs: (sessionId: string, containerId: string, tail?: number) =>
+    invoke<string>("docker_container_logs", { sessionId, containerId, tail }),
+  /** 列出镜像 */
+  listImages: (sessionId: string) =>
+    invoke<DockerImage[]>("docker_list_images", { sessionId }),
+  /** 获取容器资源使用统计 */
+  containerStats: (sessionId: string, containerId: string) =>
+    invoke<DockerContainerStats>("docker_container_stats", { sessionId, containerId }),
+  /** 删除镜像 */
+  removeImage: (sessionId: string, imageId: string) =>
+    invoke<void>("docker_remove_image", { sessionId, imageId }),
+  /** 检查远程主机是否安装了 Docker */
+  checkAvailable: (sessionId: string) =>
+    invoke<boolean>("docker_check_available", { sessionId }),
+  /** 获取 Docker 系统信息摘要 */
+  systemInfo: (sessionId: string) =>
+    invoke<Record<string, unknown>>("docker_system_info", { sessionId }),
+};
+
 // ============= Config =============
 export const configApi = {
   get: () => invoke<AppConfig>("config_get"),
@@ -374,4 +412,35 @@ export interface SftpFileEntry {
   modified: number;
   /** 八进制权限字符串，如 "755" */
   permissions: string;
+}
+
+// ============= Docker Types =============
+
+export interface DockerContainer {
+  id: string;
+  name: string;
+  image: string;
+  status: string;
+  state: string;
+  ports: string[];
+  created: number;
+}
+
+export interface DockerImage {
+  id: string;
+  repository: string;
+  tag: string;
+  size: string;
+  created: number;
+}
+
+export interface DockerContainerStats {
+  containerId: string;
+  name: string;
+  cpuPercent: number;
+  memUsage: string;
+  memPercent: number;
+  netIo: string;
+  blockIo: string;
+  pids: number;
 }

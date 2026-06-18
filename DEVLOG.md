@@ -598,4 +598,51 @@ openspec/
 | CI | ✅ GitHub Actions（windows-latest, 4 job） |
 | 公开文档 | ✅ README + CHANGELOG + OpenSpec |
 
-**版本号**：v0.7.0 (in progress)
+**版本号**：v0.9.0 (Docker 管理实现)
+
+---
+
+## 14. v0.9 Docker 容器管理 (2026-06-14) ✅
+
+### 14.1 后端 — [docker/mod.rs](file:///d:/pyworkplace/ssh-echo/src-tauri/src/docker/mod.rs)
+
+通过 SSH exec 远程 `docker` CLI 实现容器管理，零本地 Docker 依赖。
+
+**11 个 Tauri 命令：**
+
+| 命令 | 功能 |
+|------|------|
+| `docker_list_containers` | 列出所有容器（含已停止），解析 `docker ps -a --format '{{json .}}'` |
+| `docker_start_container` | 启动容器 |
+| `docker_stop_container` | 停止容器 |
+| `docker_restart_container` | 重启容器 |
+| `docker_remove_container` | 强制删除容器 |
+| `docker_container_logs` | 获取容器日志（默认 200 行） |
+| `docker_list_images` | 列出镜像，解析 `docker images --format '{{json .}}'` |
+| `docker_container_stats` | 获取容器资源使用统计（CPU/内存/网络/IO） |
+| `docker_remove_image` | 删除镜像 |
+| `docker_check_available` | 检查远程主机是否安装 Docker |
+| `docker_system_info` | 获取 Docker 系统信息摘要 |
+
+**安全：** `shell_escape()` 过滤容器 ID / 镜像名，只允许字母数字、冒号、下划线、短横线、点、斜杠。
+
+### 14.2 前端 API — [tauri.ts](file:///d:/pyworkplace/ssh-echo/src/lib/tauri.ts)
+
+新增 `dockerApi` 对象 + 3 个类型（`DockerContainer` / `DockerImage` / `DockerContainerStats`）。
+
+### 14.3 前端 UI — [DockerPage.tsx](file:///d:/pyworkplace/ssh-echo/src/pages/DockerPage.tsx)
+
+从占位页面重构为完整容器管理界面：
+
+- **容器/镜像双视图** 切换
+- **容器列表**：名称、镜像、状态徽标、端口标签、操作按钮（启动/停止/重启/日志/删除）
+- **行展开**：显示容器 ID、创建时间、完整镜像名、端口映射详情
+- **日志侧栏**：420px 宽，显示最近 200 行日志
+- **镜像列表**：仓库、标签、ID、大小、创建时间、删除操作
+- **Docker 可用性检测**：未安装时显示黄色提示条
+- **空状态**：无容器/镜像时显示占位图标
+- **加载状态**：spinner 动画
+
+### 14.4 验证
+
+- `type-check ✅` · `lint ✅` · `cargo check ✅` · `test:unit 39/39 ✅`

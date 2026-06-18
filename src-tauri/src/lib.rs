@@ -97,6 +97,17 @@ pub fn run() {
             db::db_history_list,
             db::db_history_clear,
             db::db_history_add,
+            docker::docker_list_containers,
+            docker::docker_start_container,
+            docker::docker_stop_container,
+            docker::docker_restart_container,
+            docker::docker_remove_container,
+            docker::docker_container_logs,
+            docker::docker_list_images,
+            docker::docker_container_stats,
+            docker::docker_remove_image,
+            docker::docker_check_available,
+            docker::docker_system_info,
         ])
         // 应用初始化
         .setup(|app| {
