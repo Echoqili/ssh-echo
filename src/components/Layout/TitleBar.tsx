@@ -8,10 +8,16 @@ import { AppLogo } from "./AppLogo";
  * 支持窗口拖动
  */
 export function TitleBar() {
-  const appWindow = getCurrentWindow();
+  const appWindow = (() => {
+    try {
+      return getCurrentWindow();
+    } catch {
+      return null;
+    }
+  })();
 
   const startDragging = () => {
-    appWindow.startDragging();
+    appWindow?.startDragging();
   };
 
   return (
