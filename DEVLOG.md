@@ -646,3 +646,30 @@ openspec/
 ### 14.4 验证
 
 - `type-check ✅` · `lint ✅` · `cargo check ✅` · `test:unit 39/39 ✅`
+
+---
+
+## [2026-06-27] 端口转发增加远程转发（Remote Forward）支持
+
+**What:** 在已有本地转发和动态 SOCKS5 转发基础上，新增远程端口转发能力，并完成前后端联调、验证与提交。
+
+**Why:** 远程转发是 SSH 隧道的核心场景之一（让远端服务器把某个端口反向代理回本地），之前后端仅有本地/动态转发骨架，前端 UI 也缺少对应配置入口。
+
+**How:**
+- 后端 [port_forward.rs](file:///d:/pyworkplace/ssh-echo/src-tauri/src/ssh/port_forward.rs) 新增 `ForwardKind::Remote`、远程转发启动/停止逻辑，以及 `RemoteForwardEvent` 事件驱动的新连接处理。
+- 后端 [client.rs](file:///d:/pyworkplace/ssh-echo/src-tauri/src/ssh/client.rs) 和 [session.rs](file:///d:/pyworkplace/ssh-echo/src-tauri/src/ssh/session.rs) 分别实现 `request_remote_forward` / `cancel_remote_forward`。
+- 后端 [mod.rs](file:///d:/pyworkplace/ssh-echo/src-tauri/src/ssh/mod.rs) 注册 `ssh_add_remote_forward` 命令，并通过 `ClientHandler::server_channel_open_forwarded_tcpip` 把事件转发给 `PortForwardManager`。
+- 前端 [tauri.ts](file:///d:/pyworkplace/ssh-echo/src/lib/tauri.ts) 新增 `addRemoteForward` API 与 `ForwardKind` 类型。
+- 前端 [PortForwardPage.tsx](file:///d:/pyworkplace/ssh-echo/src/pages/PortForwardPage.tsx) 添加远程转发选项卡、表单和规则列表展示。
+
+**验证：**
+- `cargo check ✅` · `cargo test 29/29 ✅`
+- `npm run type-check ✅` · `npm run lint ✅` · `npm run test:unit 39/39 ✅`
+- `clippy` 未安装，跳过。
+
+**提交：** `c7ae32a` — `feat: add remote port forwarding (Remote Forward) support`（已 push 到 origin/main）。
+
+**Learned:**
+- russh 的 `Channel` 不实现 `AsyncRead/AsyncWrite`，远程转发收到的新连接仍需像本地转发一样手动用 `ChannelMsg` 桥接到本地 TCP 流。
+- 远程转发的停止流程需要同时 abort 占位任务并调用 `cancel_tcpip_forward`，否则服务器端监听端口不会释放。
+- 前端端口转发列表按类型区分“源地址/目标地址”显示，避免远程转发把 localAddr/remoteAddr 看反。
