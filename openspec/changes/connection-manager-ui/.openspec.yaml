@@ -1,0 +1,7 @@
+name: connection-manager-ui
+created: 2026-06-27
+status: in-progress
+owner: echoqili
+touched_capabilities:
+  - connection-library
+summary: 连接配置管理 UI — 搜索、编辑、标签与独立的已保存连接区

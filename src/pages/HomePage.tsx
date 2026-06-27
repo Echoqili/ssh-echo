@@ -16,6 +16,9 @@ import {
   Trash2,
   Lock,
   Save,
+  Search,
+  Pencil,
+  Key,
 } from "lucide-react";
 import { useSessionStore, type Session } from "@/stores/sessionStore";
 import { useConnectionStore } from "@/stores/connectionStore";
@@ -37,14 +40,36 @@ export function HomePage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { sessions, addSession, removeSession } = useSessionStore();
-  const { connections, loaded, load, save, add, remove } = useConnectionStore();
-  const [open, setOpen] = useState(false);
+  const {
+    connections,
+    loaded,
+    masterPassword: storeMasterPassword,
+    load,
+    save,
+    add,
+    update,
+    remove,
+    search,
+    changeMasterPassword,
+  } = useConnectionStore();
+  const [dialog, setDialog] = useState<"closed" | "create" | "edit">("closed");
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
   const [loading, setLoading] = useState(true);
 
   // 主密码解锁
-  const [masterPassword, setMasterPassword] = useState("");
+  const [masterPasswordInput, setMasterPasswordInput] = useState("");
   const [showUnlock, setShowUnlock] = useState(false);
+  const [showChangePassword, setShowChangePassword] = useState(false);
+  const [changePasswordForm, setChangePasswordForm] = useState({
+    oldPassword: "",
+    newPassword: "",
+    confirmPassword: "",
+  });
+
+  // 搜索
+  const [searchQuery, setSearchQuery] = useState("");
+  const filteredConnections = search(searchQuery);
 
   // 首次加载：检查是否有加密存储
   useEffect(() => {
@@ -67,6 +92,7 @@ export function HomePage() {
     auth_method: "password",
     password: "",
   });
+  const [tagsInput, setTagsInput] = useState("");
   const [saveConnection, setSaveConnection] = useState(true);
 
   const toSshConfig = (input: SavedConnection | SshConnectConfig): SshConnectConfig => {
@@ -82,58 +108,126 @@ export function HomePage() {
     };
   };
 
-  const handleConnect = async (config?: SavedConnection) => {
-    const cfg = config
-      ? toSshConfig(config)
-      : {
-          name: form.name,
-          host: form.host,
-          port: form.port,
-          user: form.user,
-          auth_method: form.auth_method,
-          password: form.password ?? undefined,
-          identity_file: form.identity_file ?? undefined,
-        };
+  const resetForm = () => {
+    setForm({
+      name: "",
+      host: "",
+      port: 22,
+      user: "",
+      auth_method: "password",
+      password: "",
+      identity_file: undefined,
+    });
+    setTagsInput("");
+    setSaveConnection(true);
+    setEditingId(null);
+  };
 
-    if (!cfg.host || !cfg.user || !cfg.name) {
+  const openCreateDialog = () => {
+    resetForm();
+    setDialog("create");
+  };
+
+  const openEditDialog = (conn: SavedConnection) => {
+    setForm(toSshConfig(conn));
+    setTagsInput(conn.tags?.join(", ") ?? "");
+    setEditingId(conn.id);
+    setDialog("edit");
+  };
+
+  const closeDialog = () => {
+    setDialog("closed");
+    resetForm();
+  };
+
+  const handleSaveConnection = async () => {
+    if (!form.host || !form.user || !form.name) {
       toast.error("请填写连接名、主机和用户名");
       return;
     }
 
+    const tags = tagsInput
+      .split(",")
+      .map((t) => t.trim())
+      .filter(Boolean);
+
+    if (dialog === "edit" && editingId) {
+      if (!storeMasterPassword) {
+        toast.error("请先解锁连接库");
+        return;
+      }
+      update(editingId, {
+        name: form.name,
+        host: form.host,
+        port: form.port,
+        user: form.user,
+        authMethod: form.auth_method as SavedConnection["authMethod"],
+        password: form.auth_method === "password" ? form.password : undefined,
+        identityFile: form.auth_method === "publickey" ? form.identity_file : undefined,
+        tags,
+      });
+      await save(storeMasterPassword);
+      toast.success("连接已更新");
+      closeDialog();
+      return;
+    }
+
+    // 创建连接
     try {
-      const sessionId = await sshApi.connect(cfg);
+      const sessionId = await sshApi.connect(form);
       const session: Session = {
         id: sessionId,
-        name: cfg.name || `${cfg.user}@${cfg.host}`,
-        host: cfg.host,
-        port: cfg.port,
-        username: cfg.user,
-        authMethod: cfg.auth_method,
+        name: form.name || `${form.user}@${form.host}`,
+        host: form.host,
+        port: form.port,
+        username: form.user,
+        authMethod: form.auth_method,
         status: "connected",
         createdAt: Date.now(),
         lastActiveAt: Date.now(),
       };
       addSession(session);
 
-      // 保存到加密连接库
-      if (saveConnection && !config && masterPassword) {
+      if (saveConnection && storeMasterPassword) {
         const saved: SavedConnection = {
           id: uuid(),
-          name: cfg.name,
-          host: cfg.host,
-          port: cfg.port,
-          user: cfg.user,
-          authMethod: cfg.auth_method as SavedConnection["authMethod"],
-          password: "password" in cfg ? cfg.password : undefined,
-          identityFile: "identity_file" in cfg ? cfg.identity_file : undefined,
-          tags: [],
+          name: form.name,
+          host: form.host,
+          port: form.port,
+          user: form.user,
+          authMethod: form.auth_method as SavedConnection["authMethod"],
+          password: form.auth_method === "password" ? form.password : undefined,
+          identityFile: form.auth_method === "publickey" ? form.identity_file : undefined,
+          tags,
         };
         add(saved);
-        await save(masterPassword);
+        await save(storeMasterPassword);
       }
 
-      setOpen(false);
-      toast.success(`已连接到 ${cfg.host}`);
+      closeDialog();
+      toast.success(`已连接到 ${form.host}`);
+      navigate(`/terminal/${sessionId}`);
+    } catch (e) {
+      toast.error(`连接失败: ${e}`);
+    }
+  };
+
+  const handleConnect = async (conn: SavedConnection) => {
+    try {
+      const sessionId = await sshApi.connect(toSshConfig(conn));
+      const session: Session = {
+        id: sessionId,
+        name: conn.name || `${conn.user}@${conn.host}`,
+        host: conn.host,
+        port: conn.port,
+        username: conn.user,
+        authMethod: conn.authMethod,
+        status: "connected",
+        createdAt: Date.now(),
+        lastActiveAt: Date.now(),
+      };
+      addSession(session);
+      toast.success(`已连接到 ${conn.host}`);
       navigate(`/terminal/${sessionId}`);
     } catch (e) {
       toast.error(`连接失败: ${e}`);
@@ -141,13 +235,32 @@ export function HomePage() {
   };
 
   const handleUnlock = async () => {
-    if (!masterPassword) return;
+    if (!masterPasswordInput) return;
     try {
-      await load(masterPassword);
+      await load(masterPasswordInput);
       setShowUnlock(false);
       toast.success("连接库已解锁");
     } catch (e) {
       toast.error(`解锁失败: ${e}`);
+    }
+  };
+
+  const handleChangePassword = async () => {
+    const { oldPassword, newPassword, confirmPassword } = changePasswordForm;
+    if (!oldPassword || !newPassword) {
+      toast.error("请输入旧密码和新密码");
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      toast.error("两次输入的新密码不一致");
+      return;
+    }
+    try {
+      await changeMasterPassword(oldPassword, newPassword);
+      setShowChangePassword(false);
+      setChangePasswordForm({ oldPassword: "", newPassword: "", confirmPassword: "" });
+    } catch (e) {
+      toast.error(`修改失败: ${e}`);
     }
   };
 
@@ -175,21 +288,7 @@ export function HomePage() {
     }
   };
 
-  const recent = connections.length > 0
-    ? connections.map((c) => ({
-        id: c.id,
-        name: c.name,
-        host: c.host,
-        port: c.port,
-        username: c.user,
-        authMethod: c.authMethod,
-        status: "disconnected" as const,
-        createdAt: Date.now(),
-        lastActiveAt: Date.now(),
-      }))
-    : [...sessions]
-        .sort((a, b) => (b.lastActiveAt ?? 0) - (a.lastActiveAt ?? 0))
-        .slice(0, 6);
+
 
   return (
     <div className="h-full overflow-y-auto">
@@ -211,7 +310,7 @@ export function HomePage() {
         {/* Actions */}
         <section className="flex flex-wrap items-center justify-center gap-3">
           <button
-            onClick={() => setOpen(true)}
+            onClick={openCreateDialog}
             className="inline-flex h-10 items-center gap-2 rounded-md bg-primary px-5 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
           >
             <Plus className="h-4 w-4" />
@@ -249,13 +348,41 @@ export function HomePage() {
           />
         </section>
 
-        {/* Recent */}
+        {/* Saved Connections */}
         <section className="space-y-3">
-          <div className="flex items-center gap-2 text-sm font-medium">
-            <Clock className="h-4 w-4 text-muted-foreground" />
-            <span>{t("home.recentConnections")}</span>
-            <span className="text-muted-foreground">({recent.length})</span>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2 text-sm font-medium">
+              <Server className="h-4 w-4 text-muted-foreground" />
+              <span>已保存连接</span>
+              <span className="text-muted-foreground">({filteredConnections.length})</span>
+            </div>
+            <div className="flex items-center gap-2">
+              {connections.length > 0 && (
+                <button
+                  onClick={() => setShowChangePassword(true)}
+                  className="inline-flex h-7 items-center gap-1 rounded-md border px-2 text-xs hover:bg-accent"
+                  title="修改主密码"
+                >
+                  <Key className="h-3 w-3" />
+                  修改主密码
+                </button>
+              )}
+            </div>
           </div>
+
+          {loaded && connections.length > 0 && (
+            <div className="relative">
+              <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+              <input
+                type="text"
+                placeholder="搜索名称、主机或标签..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="h-8 w-full rounded-md border bg-background pl-8 pr-3 text-xs outline-none focus:border-primary"
+              />
+            </div>
+          )}
+
           {loading ? (
             <div
               className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3"
@@ -266,38 +393,55 @@ export function HomePage() {
                 <Skeleton key={i} variant="card" />
               ))}
             </div>
-          ) : recent.length === 0 ? (
-            <EmptyState />
+          ) : filteredConnections.length === 0 ? (
+            <EmptyState message={connections.length === 0 ? "暂无保存的连接" : "未找到匹配连接"} />
           ) : (
             <div
               className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3"
               role="list"
-              aria-label="最近会话"
+              aria-label="已保存连接"
             >
-              {recent.map((s) => {
-                const isSaved = connections.some((c) => c.id === s.id);
-                return (
-                  <SessionCard
-                    key={s.id}
-                    session={s}
-                    onOpen={() =>
-                      isSaved
-                        ? handleConnect(connections.find((c) => c.id === s.id)!)
-                        : navigate(`/terminal/${s.id}`)
-                    }
-                    onRemove={() => {
-                      if (isSaved) {
-                        if (confirm(`从连接库删除「${s.name}」?`)) remove(s.id);
-                      } else {
-                        if (confirm(`删除「${s.name}」?`)) removeSession(s.id);
-                      }
-                    }}
-                  />
-                );
-              })}
+              {filteredConnections.map((conn) => (
+                <ConnectionCard
+                  key={conn.id}
+                  connection={conn}
+                  onConnect={() => void handleConnect(conn)}
+                  onEdit={() => openEditDialog(conn)}
+                  onRemove={() => {
+                    if (confirm(`从连接库删除「${conn.name}」?`)) remove(conn.id);
+                  }}
+                />
+              ))}
             </div>
           )}
         </section>
+
+        {/* Active Sessions */}
+        {sessions.length > 0 && (
+          <section className="space-y-3">
+            <div className="flex items-center gap-2 text-sm font-medium">
+              <Clock className="h-4 w-4 text-muted-foreground" />
+              <span>当前会话</span>
+              <span className="text-muted-foreground">({sessions.length})</span>
+            </div>
+            <div
+              className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3"
+              role="list"
+              aria-label="当前会话"
+            >
+              {sessions.map((s) => (
+                <SessionCard
+                  key={s.id}
+                  session={s}
+                  onOpen={() => navigate(`/terminal/${s.id}`)}
+                  onRemove={() => {
+                    if (confirm(`删除「${s.name}」?`)) removeSession(s.id);
+                  }}
+                />
+              ))}
+            </div>
+          </section>
+        )}
       </div>
 
       {/* 解锁对话框 */}
@@ -320,8 +464,8 @@ export function HomePage() {
             <input
               type="password"
               placeholder="主密码"
-              value={masterPassword}
-              onChange={(e) => setMasterPassword(e.target.value)}
+              value={masterPasswordInput}
+              onChange={(e) => setMasterPasswordInput(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && handleUnlock()}
               className="mb-4 flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus:border-primary"
             />
@@ -343,18 +487,96 @@ export function HomePage() {
         </div>
       )}
 
-      {/* 新建连接对话框（自定义轻量） */}
-      {open && (
+      {/* 修改主密码对话框 */}
+      {showChangePassword && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-          onClick={() => setOpen(false)}
+          onClick={() => setShowChangePassword(false)}
+        >
+          <div
+            className="w-full max-w-[360px] rounded-lg border bg-card p-6 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-4 flex items-center gap-2">
+              <Key className="h-5 w-5 text-primary" />
+              <h2 className="text-lg font-semibold">修改主密码</h2>
+            </div>
+            <div className="grid gap-3">
+              <input
+                type="password"
+                placeholder="旧密码"
+                value={changePasswordForm.oldPassword}
+                onChange={(e) =>
+                  setChangePasswordForm({
+                    ...changePasswordForm,
+                    oldPassword: e.target.value,
+                  })
+                }
+                className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus:border-primary"
+              />
+              <input
+                type="password"
+                placeholder="新密码"
+                value={changePasswordForm.newPassword}
+                onChange={(e) =>
+                  setChangePasswordForm({
+                    ...changePasswordForm,
+                    newPassword: e.target.value,
+                  })
+                }
+                className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus:border-primary"
+              />
+              <input
+                type="password"
+                placeholder="确认新密码"
+                value={changePasswordForm.confirmPassword}
+                onChange={(e) =>
+                  setChangePasswordForm({
+                    ...changePasswordForm,
+                    confirmPassword: e.target.value,
+                  })
+                }
+                onKeyDown={(e) => e.key === "Enter" && void handleChangePassword()}
+                className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus:border-primary"
+              />
+            </div>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                onClick={() => setShowChangePassword(false)}
+                className="inline-flex h-9 items-center rounded-md border px-4 text-sm transition-colors hover:bg-accent"
+              >
+                取消
+              </button>
+              <button
+                onClick={() => void handleChangePassword()}
+                disabled={
+                  !changePasswordForm.oldPassword ||
+                  !changePasswordForm.newPassword ||
+                  changePasswordForm.newPassword !== changePasswordForm.confirmPassword
+                }
+                className="inline-flex h-9 items-center rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
+              >
+                确认修改
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 新建/编辑连接对话框（自定义轻量） */}
+      {dialog !== "closed" && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          onClick={closeDialog}
         >
           <div
             className="w-full max-w-[460px] rounded-lg border bg-card p-6 shadow-xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="mb-4 space-y-1">
-              <h2 className="text-lg font-semibold">{t("home.newConnection")}</h2>
+              <h2 className="text-lg font-semibold">
+                {dialog === "edit" ? "编辑连接" : t("home.newConnection")}
+              </h2>
               <p className="text-xs text-muted-foreground">
                 支持密码、公钥、Agent 认证
               </p>
@@ -464,55 +686,71 @@ export function HomePage() {
                   />
                 </div>
               )}
+              <div className="space-y-1.5">
+                <label htmlFor="tags" className="text-xs font-medium">
+                  标签（逗号分隔）
+                </label>
+                <input
+                  id="tags"
+                  placeholder="prod, web, internal"
+                  value={tagsInput}
+                  onChange={(e) => setTagsInput(e.target.value)}
+                  className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus:border-primary"
+                />
+              </div>
             </div>
 
-            <div className="mt-4 space-y-3 rounded-md border bg-muted/30 p-3">
-              <div className="flex items-center gap-2">
-                <input
-                  id="save"
-                  type="checkbox"
-                  checked={saveConnection}
-                  onChange={(e) => setSaveConnection(e.target.checked)}
-                  className="h-4 w-4 rounded border-muted"
-                />
-                <label htmlFor="save" className="flex items-center gap-1 text-xs">
-                  <Save className="h-3 w-3" />
-                  保存到加密连接库
-                </label>
-              </div>
-              {saveConnection && (
-                <div className="space-y-1.5">
-                  <label htmlFor="master" className="text-xs font-medium">
-                    主密码（用于加密/解密）
-                  </label>
+            {dialog === "create" && (
+              <div className="mt-4 space-y-3 rounded-md border bg-muted/30 p-3">
+                <div className="flex items-center gap-2">
                   <input
-                    id="master"
-                    type="password"
-                    placeholder="设置一个主密码"
-                    value={masterPassword}
-                    onChange={(e) => setMasterPassword(e.target.value)}
-                    className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus:border-primary"
+                    id="save"
+                    type="checkbox"
+                    checked={saveConnection}
+                    onChange={(e) => setSaveConnection(e.target.checked)}
+                    className="h-4 w-4 rounded border-muted"
                   />
-                  <p className="text-[10px] text-muted-foreground">
-                    首次使用请设置主密码，之后凭此密码解锁连接库。
-                  </p>
+                  <label htmlFor="save" className="flex items-center gap-1 text-xs">
+                    <Save className="h-3 w-3" />
+                    保存到加密连接库
+                  </label>
                 </div>
-              )}
-            </div>
+                {saveConnection && (
+                  <div className="space-y-1.5">
+                    <label htmlFor="master" className="text-xs font-medium">
+                      主密码（用于加密/解密）
+                    </label>
+                    <input
+                      id="master"
+                      type="password"
+                      placeholder="设置一个主密码"
+                      value={masterPasswordInput}
+                      onChange={(e) => setMasterPasswordInput(e.target.value)}
+                      className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus:border-primary"
+                    />
+                    <p className="text-[10px] text-muted-foreground">
+                      首次使用请设置主密码，之后凭此密码解锁连接库。
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
 
             <div className="mt-5 flex justify-end gap-2">
               <button
-                onClick={() => setOpen(false)}
+                onClick={closeDialog}
                 className="inline-flex h-9 items-center rounded-md border px-4 text-sm transition-colors hover:bg-accent"
               >
                 取消
               </button>
               <button
-                onClick={() => handleConnect()}
-                disabled={saveConnection && !masterPassword}
+                onClick={() => void handleSaveConnection()}
+                disabled={
+                  dialog === "create" && saveConnection && !masterPasswordInput
+                }
                 className="inline-flex h-9 items-center rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
               >
-                连接
+                {dialog === "edit" ? "保存" : "连接"}
               </button>
             </div>
           </div>
@@ -646,14 +884,90 @@ function ActionBtn({
   );
 }
 
-function EmptyState() {
-  const { t } = useTranslation();
+function EmptyState({ message }: { message: string }) {
   return (
     <div className="rounded-lg border border-dashed bg-card/50 p-8 text-center">
       <div className="mx-auto mb-2 flex h-10 w-10 items-center justify-center rounded-full bg-muted">
         <Server className="h-5 w-5 text-muted-foreground" />
       </div>
-      <p className="text-sm text-muted-foreground">{t("home.noConnections")}</p>
+      <p className="text-sm text-muted-foreground">{message}</p>
+    </div>
+  );
+}
+
+/**
+ * 已保存连接卡片
+ */
+function ConnectionCard({
+  connection: c,
+  onConnect,
+  onEdit,
+  onRemove,
+}: {
+  connection: SavedConnection;
+  onConnect: () => void;
+  onEdit: () => void;
+  onRemove: () => void;
+}) {
+  return (
+    <div className="group rounded-lg border bg-card p-3 transition-colors hover:border-primary/50">
+      <button
+        onClick={onConnect}
+        className="flex w-full items-center gap-3 text-left"
+      >
+        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-muted">
+          <Server className="h-4 w-4" />
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-sm font-medium">{c.name}</div>
+          <div className="truncate text-xs text-muted-foreground">
+            {c.user}@{c.host}:{c.port}
+          </div>
+        </div>
+      </button>
+      {c.tags && c.tags.length > 0 && (
+        <div className="mt-2 flex flex-wrap gap-1">
+          {c.tags.map((tag) => (
+            <span
+              key={tag}
+              className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground"
+            >
+              {tag}
+            </span>
+          ))}
+        </div>
+      )}
+      <div className="mt-2 flex items-center gap-1">
+        <ActionBtn
+          icon={<TerminalIcon className="h-3 w-3" />}
+          label="连接"
+          onClick={onConnect}
+          ariaLabel={`连接到 ${c.name}`}
+        />
+        <div className="flex-1" />
+        <button
+          onClick={(e) => {
+            e.stopPropagation();
+            onEdit();
+          }}
+          className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity hover:bg-accent hover:text-foreground group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          aria-label={`编辑 ${c.name}`}
+          title="编辑"
+        >
+          <Pencil className="h-3 w-3" />
+        </button>
+        <button
+          onClick={(e) => {
+            e.stopPropagation();
+            onRemove();
+          }}
+          className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity hover:bg-destructive/20 hover:text-destructive group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          aria-label={`删除 ${c.name}`}
+          title="删除"
+        >
+          <Trash2 className="h-3 w-3" />
+        </button>
+      </div>
     </div>
   );
 }

@@ -1,9 +1,0 @@
-name: v0-5-core-experience
-created: 2026-06-09
-status: in-progress
-owner: echoqili
-touched_capabilities:
-  - ui-product
-  - persistence
-  - database-management
-summary: v0.5 核心体验升级 - 全局命令面板 / SQL 收藏夹 / 结果导出 / 会话卡片多动作 / 连接失效容错
