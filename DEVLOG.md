@@ -674,3 +674,22 @@ openspec/
 - 远程转发的停止流程需要同时 abort 占位任务并调用 `cancel_tcpip_forward`，否则服务器端监听端口不会释放。
 - 前端端口转发列表按类型区分“源地址/目标地址”显示，避免远程转发把 localAddr/remoteAddr 看反。
 - 升级到 Rust 1.96.0 并安装 clippy 后，`cargo clippy --all-targets -- -D warnings` 全绿；修复了 needless_return、type_complexity、sort_by_key、needless_as_bytes、len_without_is_empty 等警告。
+
+## [2026-06-27] 终端历史导航（↑↓ 箭头切换命令历史）
+
+**What:** 在 [Terminal.tsx](file:///d:/pyworkplace/ssh-echo/src/components/Terminal/Terminal.tsx) 实现上下箭头切换已执行命令历史的功能，补掉之前的 `// TODO: 接入历史导航`。
+
+**Why:** 命令历史是终端高频操作；之前欢迎信息里写了 `↑↓ 历史`，但实际没拦截箭头事件，依赖远端 shell 自己的 history，体验不一致。
+
+**How:**
+- 复用 `useCommandStore` 中的命令历史数组（按插入顺序，最新在最后）。
+- 在 `term.onData` 中识别 `\x1b[A`（↑）和 `\x1b[B`（↓），不再把这两个转义序列转发给 SSH shell。
+- 引入 `historyIndex`（当前历史索引，`history.length` 表示正在编辑当前行）和 `draftCommand`（按 ↑ 前用户输入的草稿）。
+- ↑：向前（更旧）遍历历史；↓：向后（更新）恢复，回到最底部时恢复草稿。
+- 切换历史时通过发送 `\x01\x0b`（Ctrl-A + Ctrl-K）清空当前 shell 行，再写入历史命令，光标移到行尾。
+- 用户开始输入或按 Enter / Backspace 时重置历史导航状态。
+
+**验证：**
+- `pnpm type-check ✅` · `pnpm lint ✅` · `pnpm test:unit 39/39 ✅`
+
+**提交：** `feat: terminal history navigation with up/down arrows`（已 push 到 origin/main）。

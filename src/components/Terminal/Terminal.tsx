@@ -59,6 +59,8 @@ export function Terminal({
   const cursorPos = useRef<number>(0); // 光标相对位置
   const ghostVisible = useRef<boolean>(false);
   const shellStarted = useRef<boolean>(false);
+  const historyIndex = useRef<number>(0); // 历史导航当前索引（history.length 表示正在编辑当前行）
+  const draftCommand = useRef<string>(""); // 按 ↑ 前用户正在输入的行
   const unlistenRef = useRef<UnlistenFn | null>(null);
   const { theme } = useThemeStore();
   const { searchHistory } = useCommandStore();
@@ -131,6 +133,7 @@ export function Terminal({
 
     termRef.current = term;
     fitAddonRef.current = fitAddon;
+    historyIndex.current = useCommandStore.getState().history.length;
 
     // 欢迎信息
     term.writeln("\x1b[1;36m  ____  _   _  ____ _     ___  ____  \x1b[0m");
@@ -207,8 +210,47 @@ export function Terminal({
       return true;
     };
 
+    // 重置历史导航状态（用户开始输入或按 Enter 时调用）
+    const resetHistoryNav = () => {
+      historyIndex.current = useCommandStore.getState().history.length;
+      draftCommand.current = commandBuffer.current;
+    };
+
+    // 用 Ctrl-A + Ctrl-K 清空当前 shell 行，然后写入新命令
+    const replaceShellLine = (newCmd: string) => {
+      clearGhost();
+      sendToShell("\x01\x0b"); // Ctrl-A 到行首，Ctrl-K 删到行尾
+      sendToShell(newCmd);
+      commandBuffer.current = newCmd;
+      cursorPos.current = newCmd.length;
+    };
+
+    // 命令历史上下导航
+    const navigateHistory = (direction: -1 | 1) => {
+      const hist = useCommandStore.getState().history;
+      if (hist.length === 0) return;
+
+      // 首次离开当前行时保存草稿
+      if (historyIndex.current === hist.length) {
+        draftCommand.current = commandBuffer.current;
+      }
+
+      let next = historyIndex.current;
+      if (direction === -1) {
+        next = Math.max(0, next - 1);
+      } else {
+        next = Math.min(hist.length, next + 1);
+      }
+      if (next === historyIndex.current) return;
+
+      historyIndex.current = next;
+      const newCmd = next === hist.length ? draftCommand.current : hist[next].text;
+      replaceShellLine(newCmd);
+    };
+
     const insertInput = (data: string) => {
       if (!data) return;
+      resetHistoryNav();
       clearGhost();
       sendToShell(data);
 
@@ -251,8 +293,10 @@ export function Terminal({
         }
         commandBuffer.current = "";
         cursorPos.current = 0;
+        resetHistoryNav();
       } else if (code === 127) {
         // Backspace
+        resetHistoryNav();
         sendToShell(data);
         if (commandBuffer.current.length > 0 && cursorPos.current > 0) {
           clearGhost();
@@ -262,21 +306,20 @@ export function Terminal({
         }
       } else if (code === 27) {
         // ESC sequences
-        if (data !== "\x1b[C") {
-          sendToShell(data);
+        if (data === "\x1b[A") {
           // Up arrow - 历史前一条
-          // TODO: 接入历史导航
-        } else {
+          navigateHistory(-1);
+        } else if (data === "\x1b[B") {
+          // Down arrow - 历史后一条
+          navigateHistory(1);
+        } else if (data === "\x1b[C") {
           // Right arrow - 优先接受提示
           if (acceptGhost()) {
             return;
           }
           sendToShell(data);
-          /*
-          // 否则普通右移（无操作，因为我们不维护多光标）
-        } else if (data === "\x1b[D") {
-          // Left arrow
-          */
+        } else {
+          sendToShell(data);
         }
       } else if (code === 9) {
         // Tab - 接受提示
