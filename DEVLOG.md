@@ -673,3 +673,4 @@ openspec/
 - russh 的 `Channel` 不实现 `AsyncRead/AsyncWrite`，远程转发收到的新连接仍需像本地转发一样手动用 `ChannelMsg` 桥接到本地 TCP 流。
 - 远程转发的停止流程需要同时 abort 占位任务并调用 `cancel_tcpip_forward`，否则服务器端监听端口不会释放。
 - 前端端口转发列表按类型区分“源地址/目标地址”显示，避免远程转发把 localAddr/remoteAddr 看反。
+- 升级到 Rust 1.96.0 并安装 clippy 后，`cargo clippy --all-targets -- -D warnings` 全绿；修复了 needless_return、type_complexity、sort_by_key、needless_as_bytes、len_without_is_empty 等警告。
