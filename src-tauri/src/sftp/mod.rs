@@ -316,6 +316,91 @@ pub async fn sftp_remove_dir(
     result
 }
 
+/// 重命名文件或目录
+#[tauri::command]
+pub async fn sftp_rename(
+    ssh_state: State<'_, SshState>,
+    session_id: String,
+    old_path: String,
+    new_path: String,
+) -> Result<()> {
+    let result: Result<()> = async {
+        let sftp = create_sftp_session(&ssh_state, &session_id).await?;
+
+        sftp.rename(&old_path, &new_path).await
+            .map_err(|e| Error::Ssh(format!("SFTP rename error: {}", e)))?;
+
+        Ok(())
+    }
+    .await;
+
+    let (status, details) = match &result {
+        Ok(()) => (
+            AuditStatus::Success,
+            serde_json::json!({ "old_path": old_path, "new_path": new_path }),
+        ),
+        Err(e) => (
+            AuditStatus::Failure,
+            serde_json::json!({ "old_path": old_path, "new_path": new_path, "error": e.to_string() }),
+        ),
+    };
+    audit_sftp(
+        &ssh_state,
+        &session_id,
+        "rename",
+        status,
+        format!("Rename SFTP {} -> {}", old_path, new_path),
+        details,
+    ).await;
+
+    result
+}
+
+/// 修改文件或目录权限
+#[tauri::command]
+pub async fn sftp_set_permissions(
+    ssh_state: State<'_, SshState>,
+    session_id: String,
+    path: String,
+    permissions: u32,
+) -> Result<()> {
+    let result: Result<()> = async {
+        let sftp = create_sftp_session(&ssh_state, &session_id).await?;
+
+        let metadata = russh_sftp::protocol::FileAttributes {
+            permissions: Some(permissions),
+            ..Default::default()
+        };
+
+        sftp.set_metadata(&path, metadata).await
+            .map_err(|e| Error::Ssh(format!("SFTP set_permissions error: {}", e)))?;
+
+        Ok(())
+    }
+    .await;
+
+    let (status, details) = match &result {
+        Ok(()) => (
+            AuditStatus::Success,
+            serde_json::json!({ "path": path, "permissions": permissions }),
+        ),
+        Err(e) => (
+            AuditStatus::Failure,
+            serde_json::json!({ "path": path, "permissions": permissions, "error": e.to_string() }),
+        ),
+    };
+    audit_sftp(
+        &ssh_state,
+        &session_id,
+        "set_permissions",
+        status,
+        format!("Set SFTP permissions {} on {}", permissions, path),
+        details,
+    ).await;
+
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

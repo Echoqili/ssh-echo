@@ -90,6 +90,8 @@ pub fn run() {
             sftp::sftp_create_dir,
             sftp::sftp_remove_file,
             sftp::sftp_remove_dir,
+            sftp::sftp_rename,
+            sftp::sftp_set_permissions,
             db::db_connect,
             db::db_test_connection,
             db::db_disconnect,

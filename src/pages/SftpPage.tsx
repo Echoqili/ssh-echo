@@ -28,11 +28,13 @@ import {
 } from "lucide-react";
 import { Link, useParams } from "react-router-dom";
 import { toast } from "sonner";
+import { useTranslation } from "react-i18next";
 import { sftpApi, type SftpFileEntry } from "@/lib/tauri";
 import { useSessionStore } from "@/stores/sessionStore";
 import { cn, formatBytes } from "@/lib/utils";
 
 const MAX_EDIT_SIZE = 1024 * 1024;
+const PERMISSIONS_REGEX = /^[0-7]{3}$/;
 
 const joinRemotePath = (base: string, name: string) =>
   base === "/" ? `/${name}` : `${base}/${name}`;
@@ -41,12 +43,14 @@ export function SftpPage() {
   const { sessionId } = useParams<{ sessionId?: string }>();
   const { sessions } = useSessionStore();
   const session = sessions.find((s) => s.id === sessionId);
+  const { t } = useTranslation();
 
   const [path, setPath] = useState("/");
   const [entries, setEntries] = useState<SftpFileEntry[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [transferring, setTransferring] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
   const [editorEntry, setEditorEntry] = useState<SftpFileEntry | null>(null);
   const [editorContent, setEditorContent] = useState("");
   const [editorOriginalContent, setEditorOriginalContent] = useState("");
@@ -198,15 +202,13 @@ export function SftpPage() {
     fileInputRef.current?.click();
   };
 
-  const handleUploadFiles = async (event: ChangeEvent<HTMLInputElement>) => {
-    if (!sessionId) return;
+  const uploadFiles = async (files: FileList | null) => {
+    if (!sessionId || !files || files.length === 0) return;
 
-    const files = Array.from(event.target.files ?? []);
-    if (files.length === 0) return;
-
+    const fileList = Array.from(files);
     setTransferring(true);
     try {
-      for (const file of files) {
+      for (const file of fileList) {
         const bytes = new Uint8Array(await file.arrayBuffer());
         await sftpApi.writeFile(
           sessionId,
@@ -214,13 +216,75 @@ export function SftpPage() {
           Array.from(bytes),
         );
       }
-      toast.success(`已上传 ${files.length} 个文件`);
+      toast.success(`已上传 ${fileList.length} 个文件`);
       await loadDir(path);
     } catch (error) {
       toast.error(`上传失败: ${String(error)}`);
     } finally {
       setTransferring(false);
-      event.target.value = "";
+    }
+  };
+
+  const handleUploadFiles = (event: ChangeEvent<HTMLInputElement>) => {
+    void uploadFiles(event.target.files);
+    event.target.value = "";
+  };
+
+  const handleDragEnter = (event: React.DragEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setDragOver(true);
+  };
+
+  const handleDragOver = (event: React.DragEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+  };
+
+  const handleDragLeave = (event: React.DragEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setDragOver(false);
+  };
+
+  const handleDrop = (event: React.DragEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setDragOver(false);
+    void uploadFiles(event.dataTransfer.files);
+  };
+
+  const handleRename = async () => {
+    if (!selectedEntry || !sessionId) return;
+
+    const newName = window.prompt(t("sftp.renamePrompt"), selectedEntry.name);
+    if (!newName || newName === selectedEntry.name) return;
+
+    try {
+      const newPath = joinRemotePath(path, newName);
+      await sftpApi.rename(sessionId, selectedEntry.path, newPath);
+      toast.success("已重命名");
+      await loadDir(path);
+    } catch (error) {
+      toast.error(`重命名失败: ${String(error)}`);
+    }
+  };
+
+  const handleChmod = async (value: string) => {
+    if (!selectedEntry || !sessionId) return;
+
+    if (!PERMISSIONS_REGEX.test(value)) {
+      toast.error(t("sftp.permissionsInvalid"));
+      return;
+    }
+
+    const permissions = parseInt(value, 8);
+    try {
+      await sftpApi.setPermissions(sessionId, selectedEntry.path, permissions);
+      toast.success("权限已更新");
+      await loadDir(path);
+    } catch (error) {
+      toast.error(`权限修改失败: ${String(error)}`);
     }
   };
 
@@ -385,6 +449,15 @@ export function SftpPage() {
             <Trash2 className="h-3 w-3" />
           </button>
           <button
+            onClick={() => void handleRename()}
+            disabled={!selectedEntry || !sessionId}
+            className="flex h-7 items-center gap-1 rounded border bg-background px-2 text-xs hover:bg-accent disabled:opacity-40"
+            title={t("sftp.rename")}
+          >
+            <Pencil className="h-3 w-3" />
+            {t("sftp.rename")}
+          </button>
+          <button
             onClick={() =>
               selectedEntry && void handleOpenEditor(selectedEntry)
             }
@@ -392,7 +465,7 @@ export function SftpPage() {
             className="flex h-7 items-center gap-1 rounded border bg-background px-2 text-xs hover:bg-accent disabled:opacity-40"
             title="编辑选中文件"
           >
-            <Pencil className="h-3 w-3" />
+            <FileText className="h-3 w-3" />
             编辑
           </button>
           <button
@@ -422,7 +495,23 @@ export function SftpPage() {
       </div>
 
       <div className="flex flex-1 overflow-hidden">
-        <div className="flex-1 overflow-y-auto">
+        <div
+          className={cn(
+            "relative flex-1 overflow-y-auto",
+            dragOver && "bg-primary/5 ring-2 ring-inset ring-primary",
+          )}
+          onDragEnter={handleDragEnter}
+          onDragOver={handleDragOver}
+          onDragLeave={handleDragLeave}
+          onDrop={handleDrop}
+        >
+          {dragOver && (
+            <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-primary/10">
+              <div className="rounded-lg border bg-card px-4 py-2 text-sm font-medium shadow-lg">
+                {t("sftp.dropHint")}
+              </div>
+            </div>
+          )}
           {session ? (
             <div className="border-b bg-card/30 px-3 py-1.5 text-xs text-muted-foreground">
               远程: {session.username}@{session.host}:{session.port}
@@ -538,9 +627,24 @@ export function SftpPage() {
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-xs text-muted-foreground">权限</dt>
+                  <dt className="text-xs text-muted-foreground">
+                    {t("sftp.permissions")}
+                  </dt>
                   <dd className="font-mono text-xs">
-                    {selectedEntry.permissions}
+                    <input
+                      key={selectedEntry.path}
+                      type="text"
+                      defaultValue={selectedEntry.permissions}
+                      maxLength={3}
+                      disabled={!sessionId}
+                      className="w-16 rounded border bg-transparent px-1 py-0.5 text-center font-mono text-xs outline-none focus:border-primary disabled:opacity-40"
+                      onBlur={(e) => void handleChmod(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          void handleChmod(e.currentTarget.value);
+                        }
+                      }}
+                    />
                   </dd>
                 </div>
               </dl>
@@ -549,7 +653,7 @@ export function SftpPage() {
                   onClick={() => void handleOpenEditor(selectedEntry)}
                   className="mt-3 flex h-7 w-full items-center justify-center gap-1 rounded border bg-background px-2 text-xs hover:bg-accent"
                 >
-                  <Pencil className="h-3 w-3" />
+                  <FileText className="h-3 w-3" />
                   编辑
                 </button>
               )}
@@ -567,14 +671,15 @@ export function SftpPage() {
             <li>上传 / 下载文件</li>
             <li>删除文件</li>
             <li>远程文本编辑</li>
+            <li>拖放上传</li>
+            <li>重命名</li>
+            <li>权限修改</li>
           </ul>
           <h3 className="mb-2 mt-4 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
             待实现
           </h3>
           <ul className="space-y-1 text-xs text-muted-foreground">
-            <li>拖放上传</li>
             <li>断点续传</li>
-            <li>权限修改</li>
           </ul>
         </div>
       </div>

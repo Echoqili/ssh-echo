@@ -1,0 +1,7 @@
+name: sftp-experience-polish
+created: 2026-06-27
+status: in-progress
+owner: echoqili
+touched_capabilities:
+  - sftp-file-transfer
+summary: SFTP 体验补齐 - 拖放上传 / 重命名 / 权限修改

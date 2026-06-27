@@ -168,6 +168,12 @@ export const sftpApi = {
   /** 删除目录 */
   removeDir: (sessionId: string, path: string) =>
     invoke<void>("sftp_remove_dir", { sessionId, path }),
+  /** 重命名文件或目录 */
+  rename: (sessionId: string, oldPath: string, newPath: string) =>
+    invoke<void>("sftp_rename", { sessionId, oldPath, newPath }),
+  /** 修改文件或目录权限 */
+  setPermissions: (sessionId: string, path: string, permissions: number) =>
+    invoke<void>("sftp_set_permissions", { sessionId, path, permissions }),
 };
 
 // ============= Docker =============

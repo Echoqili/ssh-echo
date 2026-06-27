@@ -51,7 +51,12 @@
   "sftp": {
     "title": "File Manager",
     "upload": "Upload",
-    "download": "Download"
+    "download": "Download",
+    "rename": "Rename",
+    "renamePrompt": "New name:",
+    "permissions": "Permissions",
+    "permissionsInvalid": "Invalid permissions, enter a 3-digit octal value (e.g. 755)",
+    "dropHint": "Drop files here to upload"
   },
   "settings": {
     "title": "Settings",

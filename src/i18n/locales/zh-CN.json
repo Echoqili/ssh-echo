@@ -51,7 +51,12 @@
   "sftp": {
     "title": "文件管理",
     "upload": "上传",
-    "download": "下载"
+    "download": "下载",
+    "rename": "重命名",
+    "renamePrompt": "新名称:",
+    "permissions": "权限",
+    "permissionsInvalid": "权限格式无效，请输入 3 位八进制数字（如 755）",
+    "dropHint": "释放以上传文件"
   },
   "settings": {
     "title": "设置",
