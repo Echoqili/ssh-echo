@@ -202,7 +202,7 @@ impl RecordingStore {
         let mut inner = self.inner.lock().await;
         if let Some(active) = inner.active.get_mut(session_id) {
             active.recording.summary.duration_ms = active.started.elapsed().as_millis() as u64;
-            active.recording.summary.bytes += data.as_bytes().len() as u64;
+            active.recording.summary.bytes += data.len() as u64;
             active.recording.summary.frame_count += 1;
             active.recording.frames.push(RecordingFrame {
                 offset_ms: active.recording.summary.duration_ms,
@@ -256,7 +256,7 @@ impl RecordingStore {
                 .collect::<Vec<_>>(),
         );
 
-        summaries.sort_by(|a, b| b.started_at.cmp(&a.started_at));
+        summaries.sort_by_key(|a| std::cmp::Reverse(a.started_at));
         summaries
     }
 

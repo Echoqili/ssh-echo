@@ -170,31 +170,31 @@ impl russh::client::Handler for ClientHandler {
         match self.policy {
             HostKeyPolicy::NoVerify => {
                 log::warn!("⚠️  Host key verification DISABLED (insecure)");
-                return Ok(true);
+                Ok(true)
             }
             HostKeyPolicy::AcceptNew => {
                 // TOFU: 如果已存在，验证；否则接受并保存
                 if let Some(existing) = known.lookup(&self.config.host, self.config.port) {
                     if existing.fingerprint_sha256 == fp.to_string() {
                         log::info!("✅ Host key matched: {}", self.config.host);
-                        return Ok(true);
+                        Ok(true)
                     } else {
                         log::error!(
                             "🚨 HOST KEY CHANGED for {}! Possible MITM attack.\n  Expected: {}\n  Got: {}",
                             self.config.host, existing.fingerprint_sha256, fp
                         );
-                        return Ok(false);
+                        Ok(false)
                     }
                 } else {
                     // 首次连接，保存
                     match known.add(&self.config.host, self.config.port, server_public_key) {
                         Ok(saved_fp) => {
                             log::info!("🆕 New host key trusted (TOFU): {} -> {}", self.config.host, saved_fp);
-                            return Ok(true);
+                            Ok(true)
                         }
                         Err(e) => {
                             log::error!("Failed to save host key: {}", e);
-                            return Ok(false);
+                            Ok(false)
                         }
                     }
                 }

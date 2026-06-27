@@ -106,7 +106,7 @@ impl AutocompleteEngine {
     /// 导出历史（用于持久化）
     pub fn export_history(&self) -> Vec<HistoryEntry> {
         let mut entries: Vec<_> = self.history.values().cloned().collect();
-        entries.sort_by(|a, b| b.frequency.cmp(&a.frequency));
+        entries.sort_by_key(|a| std::cmp::Reverse(a.frequency));
         entries
     }
 
@@ -167,7 +167,7 @@ impl AutocompleteEngine {
         }
 
         // 去重（保留最高分）
-        results.sort_by(|a, b| b.score.cmp(&a.score));
+        results.sort_by_key(|a| std::cmp::Reverse(a.score));
         let mut seen = std::collections::HashSet::new();
         results.retain(|s| seen.insert(s.text.clone()));
 
@@ -178,7 +178,7 @@ impl AutocompleteEngine {
     /// 最近使用的命令
     pub fn recent(&self, limit: usize) -> Vec<Suggestion> {
         let mut entries: Vec<_> = self.history.values().collect();
-        entries.sort_by(|a, b| b.last_used.cmp(&a.last_used));
+        entries.sort_by_key(|a| std::cmp::Reverse(a.last_used));
         entries
             .into_iter()
             .take(limit)

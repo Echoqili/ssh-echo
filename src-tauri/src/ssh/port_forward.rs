@@ -49,6 +49,9 @@ pub struct RemoteForwardEvent {
     pub originator_port: u32,
 }
 
+/// 远程转发取消回调类型
+type CancelFn = Box<dyn Fn() -> Pin<Box<dyn std::future::Future<Output = Result<()>> + Send>> + Send + Sync>;
+
 /// 单个本地/动态/远程转发任务句柄
 struct ForwardTask {
     local_addr: SocketAddr,
@@ -57,7 +60,7 @@ struct ForwardTask {
     session_id: String,
     handle: JoinHandle<Result<()>>,
     /// 远程转发取消回调（调用 cancel_tcpip_forward）
-    cancel: Option<Box<dyn Fn() -> Pin<Box<dyn std::future::Future<Output = Result<()>> + Send>> + Send + Sync>>,
+    cancel: Option<CancelFn>,
 }
 
 /// 端口转发管理器
@@ -213,7 +216,7 @@ impl PortForwardManager {
     }
 
     /// 注册远程转发的取消回调（用于 stop 时调用 cancel_tcpip_forward）
-    pub async fn set_remote_cancel(&self, rule_id: &str, cancel: Box<dyn Fn() -> Pin<Box<dyn std::future::Future<Output = Result<()>> + Send>> + Send + Sync>) {
+    pub async fn set_remote_cancel(&self, rule_id: &str, cancel: CancelFn) {
         let mut rules = self.rules.lock().await;
         if let Some(task) = rules.get_mut(rule_id) {
             task.cancel = Some(cancel);

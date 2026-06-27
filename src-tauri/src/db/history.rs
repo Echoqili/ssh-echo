@@ -99,6 +99,11 @@ impl HistoryManager {
     pub async fn len(&self) -> usize {
         self.inner.lock().await.entries.len()
     }
+
+    /// 是否为空
+    pub async fn is_empty(&self) -> bool {
+        self.len().await == 0
+    }
 }
 
 impl Default for HistoryManager {
