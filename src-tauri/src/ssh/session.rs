@@ -7,8 +7,10 @@ use std::sync::Mutex as StdMutex;
 use uuid::Uuid;
 use tauri::{AppHandle, Emitter};
 use russh::Channel;
+use tokio::sync::mpsc;
 use super::client::SshClient;
 use super::command::CommandResult;
+use super::port_forward::RemoteForwardEvent;
 use super::recording::RecordingStore;
 use super::HostConfig;
 use crate::{Error, Result};
@@ -41,6 +43,8 @@ pub struct SessionManager {
     recordings: Arc<RecordingStore>,
     /// 会话元数据（host, username, created_at）
     metadata: Arc<StdMutex<HashMap<SessionId, SessionInfo>>>,
+    /// 远程端口转发事件发送器
+    forward_event_tx: Arc<StdMutex<Option<mpsc::UnboundedSender<RemoteForwardEvent>>>>,
 }
 
 /// SSH 会话（轻量句柄，零拷贝）
@@ -61,7 +65,13 @@ impl SessionManager {
             app_handle: Arc::new(StdMutex::new(None)),
             recordings: Arc::new(RecordingStore::new(100)),
             metadata: Arc::new(StdMutex::new(HashMap::new())),
+            forward_event_tx: Arc::new(StdMutex::new(None)),
         }
+    }
+
+    /// 设置远程转发事件发送器
+    pub fn set_forward_event_tx(&self, tx: mpsc::UnboundedSender<RemoteForwardEvent>) {
+        *self.forward_event_tx.lock().unwrap() = Some(tx);
     }
 
     /// 设置 AppHandle（用于事件推送）
@@ -77,6 +87,10 @@ impl SessionManager {
         let now = chrono::Utc::now().timestamp_millis();
 
         let mut client = SshClient::new(config);
+        client.set_session_id(id.clone());
+        if let Some(tx) = self.forward_event_tx.lock().unwrap().clone() {
+            client.set_forward_event_tx(tx);
+        }
         client.connect().await?;
 
         let client = Arc::new(Mutex::new(client));
@@ -291,5 +305,25 @@ impl SshSession {
                 remote_host, remote_port, e
             )))?;
         Ok(channel)
+    }
+
+    /// 请求远程端口转发（服务器监听 remote_host:remote_port）
+    pub async fn request_remote_forward(
+        &self,
+        remote_host: &str,
+        remote_port: u16,
+    ) -> Result<()> {
+        let mut client = self.client.lock().await;
+        client.request_remote_forward(remote_host, remote_port).await
+    }
+
+    /// 取消远程端口转发
+    pub async fn cancel_remote_forward(
+        &self,
+        remote_host: &str,
+        remote_port: u16,
+    ) -> Result<()> {
+        let mut client = self.client.lock().await;
+        client.cancel_remote_forward(remote_host, remote_port).await
     }
 }

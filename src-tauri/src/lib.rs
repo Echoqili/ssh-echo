@@ -83,6 +83,7 @@ pub fn run() {
             ssh::ssh_list_port_forwards,
             ssh::ssh_add_local_forward,
             ssh::ssh_add_dynamic_forward,
+            ssh::ssh_add_remote_forward,
             ssh::ssh_stop_port_forward,
             sftp::sftp_list_dir,
             sftp::sftp_read_file,

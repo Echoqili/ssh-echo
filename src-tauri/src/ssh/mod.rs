@@ -34,7 +34,7 @@ pub use config_parser::{SshConfig, HostConfig};
 pub use history::{CommandHistory, HistoryEntry};
 use audit::{AuditCategory, AuditFilter, AuditLog, AuditRecord, AuditStatus};
 use recording::{RecordingStore, TerminalRecording, TerminalRecordingSummary};
-use port_forward::{ForwardRule, PortForwardManager};
+use port_forward::{ForwardRule, PortForwardManager, RemoteForwardEvent};
 
 /// 应用状态：会话 + 自动补全 + 历史
 pub struct SshState {
@@ -50,6 +50,17 @@ impl SshState {
     pub fn new() -> Self {
         let sessions = Arc::new(SessionManager::new());
         let recordings = sessions.recordings();
+        let forwards = Arc::new(PortForwardManager::new());
+
+        // 远程端口转发事件通道：ClientHandler -> PortForwardManager
+        let (remote_tx, mut remote_rx) = tokio::sync::mpsc::unbounded_channel::<RemoteForwardEvent>();
+        sessions.set_forward_event_tx(remote_tx.clone());
+        let forwards_for_receiver = forwards.clone();
+        tauri::async_runtime::spawn(async move {
+            while let Some(event) = remote_rx.recv().await {
+                forwards_for_receiver.handle_remote_event(event).await;
+            }
+        });
 
         Self {
             sessions,
@@ -57,7 +68,7 @@ impl SshState {
             history: Arc::new(RwLock::new(CommandHistory::new().unwrap_or_default())),
             audit: Arc::new(AuditLog::new(500)),
             recordings,
-            forwards: Arc::new(PortForwardManager::new()),
+            forwards,
         }
     }
 }
@@ -656,6 +667,65 @@ pub async fn ssh_add_dynamic_forward(
             async move { session.open_tunnel(&host, port).await }
         },
     ).await?;
+
+    Ok(rule)
+}
+
+/// 创建远程端口转发
+#[tauri::command]
+pub async fn ssh_add_remote_forward(
+    state: State<'_, SshState>,
+    session_id: String,
+    remote_bind: String,
+    local_host: String,
+    local_port: u16,
+) -> Result<ForwardRule> {
+    let session = state.sessions.get(&session_id).await
+        .ok_or_else(|| Error::SessionNotFound(session_id.clone()))?;
+
+    let remote_bind_clone = remote_bind.clone();
+    let rule = state.forwards.start_remote(
+        &session_id,
+        &remote_bind,
+        &local_host,
+        local_port,
+        move || {
+            let session = session.clone();
+            let remote_bind = remote_bind_clone.clone();
+            async move {
+                let parts: Vec<&str> = remote_bind.rsplitn(2, ':').collect();
+                let (host, port) = match parts.len() {
+                    2 => {
+                        let port: u16 = parts[0].parse().unwrap_or(0);
+                        (parts[1].to_string(), port)
+                    }
+                    _ => (remote_bind.clone(), 0),
+                };
+                session.request_remote_forward(&host, port).await
+            }
+        },
+    ).await?;
+
+    // 注册取消回调
+    let session_for_cancel = state.sessions.get(&session_id).await;
+    let remote_addr = rule.remote_addr.clone();
+    let rule_id = rule.id.clone();
+    state.forwards.set_remote_cancel(&rule_id, Box::new(move || {
+        let remote_addr = remote_addr.clone();
+        let session = session_for_cancel.clone();
+        Box::pin(async move {
+            let Some(session) = session else { return Ok(()); };
+            let parts: Vec<&str> = remote_addr.rsplitn(2, ':').collect();
+            let (host, port) = match parts.len() {
+                2 => {
+                    let port: u16 = parts[0].parse().unwrap_or(0);
+                    (parts[1].to_string(), port)
+                }
+                _ => (remote_addr.clone(), 0),
+            };
+            session.cancel_remote_forward(&host, port).await
+        })
+    })).await;
 
     Ok(rule)
 }

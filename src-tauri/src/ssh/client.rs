@@ -8,11 +8,12 @@
 
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::Mutex;
+use tokio::sync::{mpsc, Mutex};
 use russh::{
     client::{AuthResult, Handle},
     Channel, Disconnect, Preferred,
 };
+use super::port_forward::{RemoteForwardEvent};
 use russh::kex;
 use russh::keys::{
     agent::client::{AgentClient, AgentStream},
@@ -59,6 +60,8 @@ pub struct SshClient {
     handle: Option<Handle<ClientHandler>>,
     reconnect_config: ReconnectConfig,
     reconnect_attempts: u32,
+    session_id: Option<String>,
+    forward_event_tx: Option<mpsc::UnboundedSender<RemoteForwardEvent>>,
 }
 
 impl SshClient {
@@ -69,7 +72,19 @@ impl SshClient {
             handle: Some(handle),
             reconnect_config: ReconnectConfig::default(),
             reconnect_attempts: 0,
+            session_id: None,
+            forward_event_tx: None,
         }
+    }
+
+    /// 设置会话 ID（用于远程端口转发事件关联）
+    pub fn set_session_id(&mut self, id: String) {
+        self.session_id = Some(id);
+    }
+
+    /// 设置远程转发事件发送器
+    pub fn set_forward_event_tx(&mut self, tx: mpsc::UnboundedSender<RemoteForwardEvent>) {
+        self.forward_event_tx = Some(tx);
     }
 
     /// 获取底层 russh handle（用于打开直连通道）
@@ -98,6 +113,8 @@ pub struct ClientHandler {
     config: HostConfig,
     known_hosts: Arc<Mutex<KnownHosts>>,
     policy: HostKeyPolicy,
+    session_id: Option<String>,
+    forward_event_tx: Option<mpsc::UnboundedSender<RemoteForwardEvent>>,
 }
 
 impl ClientHandler {
@@ -108,12 +125,37 @@ impl ClientHandler {
             config,
             known_hosts: Arc::new(Mutex::new(known_hosts)),
             policy: HostKeyPolicy::AcceptNew,
+            session_id: None,
+            forward_event_tx: None,
         }
     }
 }
 
 impl russh::client::Handler for ClientHandler {
     type Error = russh::Error;
+
+    async fn server_channel_open_forwarded_tcpip(
+        &mut self,
+        channel: Channel<russh::client::Msg>,
+        connected_address: &str,
+        connected_port: u32,
+        originator_address: &str,
+        originator_port: u32,
+        _session: &mut russh::client::Session,
+    ) -> std::result::Result<(), Self::Error> {
+        if let (Some(session_id), Some(tx)) = (self.session_id.clone(), self.forward_event_tx.clone()) {
+            let event = RemoteForwardEvent {
+                session_id,
+                channel,
+                connected_address: connected_address.to_string(),
+                connected_port,
+                originator_address: originator_address.to_string(),
+                originator_port,
+            };
+            let _ = tx.send(event);
+        }
+        Ok(())
+    }
 
     async fn check_server_key(
         &mut self,
@@ -182,6 +224,8 @@ impl SshClient {
             handle: None,
             reconnect_config: ReconnectConfig::default(),
             reconnect_attempts: 0,
+            session_id: None,
+            forward_event_tx: None,
         }
     }
 
@@ -270,6 +314,8 @@ impl SshClient {
             config: self.config.clone(),
             known_hosts: Arc::new(Mutex::new(known_hosts)),
             policy: HostKeyPolicy::AcceptNew, // 默认 TOFU
+            session_id: self.session_id.clone(),
+            forward_event_tx: self.forward_event_tx.clone(),
         };
 
         let addr = format!("{}:{}", self.config.host, self.config.port);
@@ -309,6 +355,34 @@ impl SshClient {
             .ok_or_else(|| Error::Ssh("Not connected".into()))?;
         let channel = handle.channel_open_session().await?;
         Ok(channel)
+    }
+
+    /// 请求远程端口转发（服务器监听 remote_host:remote_port）
+    pub async fn request_remote_forward(&mut self, remote_host: &str, remote_port: u16) -> Result<()> {
+        let handle = self.handle.as_mut()
+            .ok_or_else(|| Error::Ssh("Not connected".into()))?;
+        handle
+            .tcpip_forward(remote_host.to_string(), remote_port as u32)
+            .await
+            .map_err(|e| Error::Ssh(format!(
+                "tcpip_forward {}:{} failed: {}",
+                remote_host, remote_port, e
+            )))?;
+        Ok(())
+    }
+
+    /// 取消远程端口转发
+    pub async fn cancel_remote_forward(&mut self, remote_host: &str, remote_port: u16) -> Result<()> {
+        let handle = self.handle.as_mut()
+            .ok_or_else(|| Error::Ssh("Not connected".into()))?;
+        handle
+            .cancel_tcpip_forward(remote_host.to_string(), remote_port as u32)
+            .await
+            .map_err(|e| Error::Ssh(format!(
+                "cancel_tcpip_forward {}:{} failed: {}",
+                remote_host, remote_port, e
+            )))?;
+        Ok(())
     }
 
     /// 执行命令（同步模式 - 等待完成）

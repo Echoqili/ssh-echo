@@ -92,6 +92,19 @@ export const sshApi = {
   /** 创建动态 SOCKS5 转发 */
   addDynamicForward: (sessionId: string, localBind: string) =>
     invoke<ForwardRule>("ssh_add_dynamic_forward", { sessionId, localBind }),
+  /** 创建远程端口转发 */
+  addRemoteForward: (
+    sessionId: string,
+    remoteBind: string,
+    localHost: string,
+    localPort: number,
+  ) =>
+    invoke<ForwardRule>("ssh_add_remote_forward", {
+      sessionId,
+      remoteBind,
+      localHost,
+      localPort,
+    }),
   /** 停止端口转发 */
   stopPortForward: (ruleId: string) =>
     invoke<void>("ssh_stop_port_forward", { ruleId }),

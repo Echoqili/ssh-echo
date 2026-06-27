@@ -1,13 +1,15 @@
-//! 端口转发（本地/动态 SOCKS5）
+//! 端口转发（本地/远程/动态 SOCKS5）
 //!
 //! 管理一组与 SSH 会话绑定的端口转发规则。
 //! - Local:  本地端口 -> SSH 服务器视角的 remote_addr
+//! - Remote: 远程端口（SSH 服务器上）-> 本地 local_addr
 //! - Dynamic: 本地 SOCKS5 代理
 //!
 //! russh::Channel 不实现 AsyncRead/AsyncWrite，因此使用 ChannelMsg 手动桥接数据。
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::pin::Pin;
 use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -36,26 +38,46 @@ pub struct ForwardRule {
     pub active: bool,
 }
 
-/// 单个本地/动态转发任务句柄
+/// 远程转发接收到的新连接事件
+#[derive(Debug)]
+pub struct RemoteForwardEvent {
+    pub session_id: String,
+    pub channel: russh::Channel<russh::client::Msg>,
+    pub connected_address: String,
+    pub connected_port: u32,
+    pub originator_address: String,
+    pub originator_port: u32,
+}
+
+/// 单个本地/动态/远程转发任务句柄
 struct ForwardTask {
     local_addr: SocketAddr,
     kind: ForwardKind,
     remote_addr: String,
     session_id: String,
     handle: JoinHandle<Result<()>>,
+    /// 远程转发取消回调（调用 cancel_tcpip_forward）
+    cancel: Option<Box<dyn Fn() -> Pin<Box<dyn std::future::Future<Output = Result<()>> + Send>> + Send + Sync>>,
 }
 
 /// 端口转发管理器
 #[derive(Default, Clone)]
 pub struct PortForwardManager {
     rules: Arc<Mutex<HashMap<String, ForwardTask>>>,
+    remote_event_tx: Arc<Mutex<Option<tokio::sync::mpsc::UnboundedSender<RemoteForwardEvent>>>>,
 }
 
 impl PortForwardManager {
     pub fn new() -> Self {
         Self {
             rules: Arc::new(Mutex::new(HashMap::new())),
+            remote_event_tx: Arc::new(Mutex::new(None)),
         }
+    }
+
+    /// 设置远程转发事件发送器（由 SshState 初始化时注入）
+    pub async fn set_remote_event_sender(&self, tx: tokio::sync::mpsc::UnboundedSender<RemoteForwardEvent>) {
+        *self.remote_event_tx.lock().await = Some(tx);
     }
 
     /// 启动本地端口转发
@@ -129,9 +151,73 @@ impl PortForwardManager {
             remote_addr: rule.remote_addr.clone(),
             session_id: sid,
             handle,
+            cancel: None,
         });
 
         Ok(rule)
+    }
+
+    /// 启动远程端口转发
+    ///
+    /// 请求 SSH 服务器在 remote_bind 上监听，收到连接后转发到 local_host:local_port
+    pub async fn start_remote<F, Fut>(
+        &self,
+        session_id: &str,
+        remote_bind: &str,
+        local_host: &str,
+        local_port: u16,
+        request_forward: F,
+    ) -> Result<ForwardRule>
+    where
+        F: Fn() -> Fut + Clone + Send + 'static,
+        Fut: std::future::Future<Output = Result<()>> + Send,
+    {
+        let remote_addr = if remote_bind.contains(':') {
+            remote_bind.to_string()
+        } else {
+            format!("{}:0", remote_bind)
+        };
+
+        request_forward().await?;
+
+        let rule_id = uuid::Uuid::new_v4().to_string();
+        let sid = session_id.to_string();
+        let local_target = format!("{}:{}", local_host, local_port);
+
+        // 远程转发没有本地监听任务，handle 仅作为占位/取消信号
+        let handle = tokio::spawn(async move {
+            // 保持任务存活，直到被 abort
+            tokio::time::sleep(std::time::Duration::from_secs(u64::MAX / 4)).await;
+            Ok(())
+        });
+
+        let rule = ForwardRule {
+            id: rule_id.clone(),
+            kind: ForwardKind::Remote,
+            local_addr: local_target.clone(),
+            remote_addr: remote_addr.clone(),
+            session_id: sid.clone(),
+            active: true,
+        };
+
+        self.rules.lock().await.insert(rule_id, ForwardTask {
+            local_addr: "0.0.0.0:0".parse().unwrap(),
+            kind: ForwardKind::Remote,
+            remote_addr: rule.remote_addr.clone(),
+            session_id: sid,
+            handle,
+            cancel: None,
+        });
+
+        Ok(rule)
+    }
+
+    /// 注册远程转发的取消回调（用于 stop 时调用 cancel_tcpip_forward）
+    pub async fn set_remote_cancel(&self, rule_id: &str, cancel: Box<dyn Fn() -> Pin<Box<dyn std::future::Future<Output = Result<()>> + Send>> + Send + Sync>) {
+        let mut rules = self.rules.lock().await;
+        if let Some(task) = rules.get_mut(rule_id) {
+            task.cancel = Some(cancel);
+        }
     }
 
     /// 启动动态 SOCKS5 转发
@@ -191,15 +277,58 @@ impl PortForwardManager {
             remote_addr: "dynamic".to_string(),
             session_id: sid,
             handle,
+            cancel: None,
         });
 
         Ok(rule)
     }
 
+    /// 处理远程转发收到的新连接
+    pub async fn handle_remote_event(&self, event: RemoteForwardEvent) {
+        let local_target = {
+            let rules = self.rules.lock().await;
+            let key = rules.iter()
+                .filter(|(_, t)| {
+                    t.kind == ForwardKind::Remote
+                        && t.session_id == event.session_id
+                        && t.remote_addr.starts_with(&event.connected_address)
+                        && t.remote_addr.ends_with(&format!(":{}", event.connected_port))
+                })
+                .map(|(id, _)| id.clone())
+                .next();
+            key.and_then(|id| rules.get(&id).map(|t| t.local_addr.to_string()))
+        };
+
+        let Some(local_target) = local_target else {
+            log::warn!(
+                "No remote forward rule for {}:{} on session {}",
+                event.connected_address, event.connected_port, event.session_id
+            );
+            return;
+        };
+
+        tokio::spawn(async move {
+            let local = match TcpStream::connect(&local_target).await {
+                Ok(s) => s,
+                Err(e) => {
+                    log::warn!("Remote forward connect to {} failed: {}", local_target, e);
+                    return;
+                }
+            };
+            bridge_local_and_channel(local, event.channel).await;
+        });
+    }
+
     /// 停止转发
     pub async fn stop(&self, rule_id: &str) -> Result<()> {
-        let task = self.rules.lock().await.remove(rule_id)
+        let mut task = self.rules.lock().await.remove(rule_id)
             .ok_or_else(|| Error::Ssh(format!("Forward rule not found: {}", rule_id)))?;
+
+        if let Some(cancel) = task.cancel.take() {
+            if let Err(e) = cancel().await {
+                log::warn!("Remote forward cancel failed: {}", e);
+            }
+        }
         task.handle.abort();
         log::info!("Stopped forward {}", rule_id);
         Ok(())
@@ -213,7 +342,10 @@ impl PortForwardManager {
             .map(|(id, _)| id.clone())
             .collect();
         for id in ids {
-            if let Some(t) = rules.remove(&id) {
+            if let Some(mut t) = rules.remove(&id) {
+                if let Some(cancel) = t.cancel.take() {
+                    let _ = cancel().await;
+                }
                 t.handle.abort();
             }
         }

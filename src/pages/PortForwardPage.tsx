@@ -23,11 +23,14 @@ export function PortForwardPage() {
   const [rules, setRules] = useState<ForwardRule[]>([]);
   const [loading, setLoading] = useState(false);
   const [showAdd, setShowAdd] = useState(false);
-  const [kind, setKind] = useState<"local" | "dynamic">("local");
+  const [kind, setKind] = useState<"local" | "remote" | "dynamic">("local");
 
   const [localBind, setLocalBind] = useState("127.0.0.1:0");
   const [remoteHost, setRemoteHost] = useState("127.0.0.1");
   const [remotePort, setRemotePort] = useState("3306");
+  const [remoteBind, setRemoteBind] = useState("0.0.0.0:8080");
+  const [localTargetHost, setLocalTargetHost] = useState("127.0.0.1");
+  const [localTargetPort, setLocalTargetPort] = useState("3000");
 
   const session = sessions.find((s) => s.id === sessionId);
 
@@ -61,6 +64,13 @@ export function PortForwardPage() {
           localBind,
           remoteHost,
           parseInt(remotePort, 10),
+        );
+      } else if (kind === "remote") {
+        await sshApi.addRemoteForward(
+          sessionId,
+          remoteBind,
+          localTargetHost,
+          parseInt(localTargetPort, 10),
         );
       } else {
         await sshApi.addDynamicForward(sessionId, localBind);
@@ -130,8 +140,8 @@ export function PortForwardPage() {
                 <thead className="sticky top-0 border-b bg-card/80 backdrop-blur">
                   <tr className="text-left text-muted-foreground">
                     <th className="py-2 pl-3 pr-2 font-medium">类型</th>
-                    <th className="py-2 pr-2 font-medium">本地地址</th>
-                    <th className="py-2 pr-2 font-medium">远程目标</th>
+                    <th className="py-2 pr-2 font-medium">源地址</th>
+                    <th className="py-2 pr-2 font-medium">目标地址</th>
                     <th className="py-2 pr-2 font-medium">会话</th>
                     <th className="py-2 pr-2 font-medium">状态</th>
                     <th className="py-2 pr-6 text-right font-medium">操作</th>
@@ -143,9 +153,11 @@ export function PortForwardPage() {
                       <td className="py-2 pl-3 pr-2">
                         <KindBadge kind={r.kind} />
                       </td>
-                      <td className="py-2 pr-2 font-mono">{r.localAddr}</td>
+                      <td className="py-2 pr-2 font-mono">
+                        {r.kind === "remote" ? r.remoteAddr : r.localAddr}
+                      </td>
                       <td className="py-2 pr-2 font-mono text-muted-foreground">
-                        {r.remoteAddr}
+                        {r.kind === "remote" ? r.localAddr : r.remoteAddr}
                       </td>
                       <td className="py-2 pr-2">
                         <span className="max-w-[120px] truncate text-muted-foreground">
@@ -201,6 +213,18 @@ export function PortForwardPage() {
                     本地
                   </button>
                   <button
+                    onClick={() => setKind("remote")}
+                    className={cn(
+                      "flex flex-1 items-center justify-center gap-1 py-1.5 text-xs",
+                      kind === "remote"
+                        ? "bg-accent text-accent-foreground"
+                        : "text-muted-foreground hover:bg-accent/50",
+                    )}
+                  >
+                    <Globe className="h-3 w-3" />
+                    远程
+                  </button>
+                  <button
                     onClick={() => setKind("dynamic")}
                     className={cn(
                       "flex flex-1 items-center justify-center gap-1 py-1.5 text-xs",
@@ -209,24 +233,26 @@ export function PortForwardPage() {
                         : "text-muted-foreground hover:bg-accent/50",
                     )}
                   >
-                    <Globe className="h-3 w-3" />
+                    <Shield className="h-3 w-3" />
                     动态
                   </button>
                 </div>
               </div>
 
-              <div>
-                <label className="mb-1 block text-xs text-muted-foreground">本地绑定</label>
-                <input
-                  value={localBind}
-                  onChange={(e) => setLocalBind(e.target.value)}
-                  className="w-full rounded-md border bg-transparent px-2 py-1.5 text-xs outline-none focus:border-primary"
-                  placeholder="127.0.0.1:0"
-                />
-                <p className="mt-1 text-[10px] text-muted-foreground">
-                  端口填 0 表示自动分配
-                </p>
-              </div>
+              {kind !== "remote" && (
+                <div>
+                  <label className="mb-1 block text-xs text-muted-foreground">本地绑定</label>
+                  <input
+                    value={localBind}
+                    onChange={(e) => setLocalBind(e.target.value)}
+                    className="w-full rounded-md border bg-transparent px-2 py-1.5 text-xs outline-none focus:border-primary"
+                    placeholder="127.0.0.1:0"
+                  />
+                  <p className="mt-1 text-[10px] text-muted-foreground">
+                    端口填 0 表示自动分配
+                  </p>
+                </div>
+              )}
 
               {kind === "local" && (
                 <>
@@ -247,6 +273,42 @@ export function PortForwardPage() {
                       onChange={(e) => setRemotePort(e.target.value)}
                       className="w-full rounded-md border bg-transparent px-2 py-1.5 text-xs outline-none focus:border-primary"
                       placeholder="3306"
+                    />
+                  </div>
+                </>
+              )}
+
+              {kind === "remote" && (
+                <>
+                  <div>
+                    <label className="mb-1 block text-xs text-muted-foreground">远程绑定</label>
+                    <input
+                      value={remoteBind}
+                      onChange={(e) => setRemoteBind(e.target.value)}
+                      className="w-full rounded-md border bg-transparent px-2 py-1.5 text-xs outline-none focus:border-primary"
+                      placeholder="0.0.0.0:8080"
+                    />
+                    <p className="mt-1 text-[10px] text-muted-foreground">
+                      SSH 服务器上监听的地址和端口
+                    </p>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs text-muted-foreground">本地目标主机</label>
+                    <input
+                      value={localTargetHost}
+                      onChange={(e) => setLocalTargetHost(e.target.value)}
+                      className="w-full rounded-md border bg-transparent px-2 py-1.5 text-xs outline-none focus:border-primary"
+                      placeholder="127.0.0.1"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs text-muted-foreground">本地目标端口</label>
+                    <input
+                      type="number"
+                      value={localTargetPort}
+                      onChange={(e) => setLocalTargetPort(e.target.value)}
+                      className="w-full rounded-md border bg-transparent px-2 py-1.5 text-xs outline-none focus:border-primary"
+                      placeholder="3000"
                     />
                   </div>
                 </>
@@ -283,8 +345,8 @@ export function PortForwardPage() {
 }
 
 function KindBadge({ kind }: { kind: string }) {
-  const icon = kind === "dynamic" ? Globe : ArrowRightLeft;
-  const label = kind === "dynamic" ? "动态" : kind === "local" ? "本地" : "远程";
+  const icon = kind === "dynamic" ? Shield : kind === "remote" ? Globe : ArrowRightLeft;
+  const label = kind === "dynamic" ? "动态" : kind === "remote" ? "远程" : "本地";
   const Icon = icon;
   return (
     <span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium">
