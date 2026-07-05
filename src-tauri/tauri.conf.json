@@ -60,13 +60,7 @@
     "windows": {
       "certificateThumbprint": null,
       "digestAlgorithm": "sha256",
-      "timestampUrl": "",
-      "wix": {
-        "language": [
-          "en-US",
-          "zh-CN"
-        ]
-      }
+      "timestampUrl": ""
     },
     "linux": {
       "deb": {
