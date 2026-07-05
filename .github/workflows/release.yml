@@ -63,6 +63,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Read VERSION
+        id: version
+        run: |
+          VERSION=$(cat VERSION)
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
       - name: Install pnpm
         uses: pnpm/action-setup@v4
 
@@ -99,9 +105,9 @@ jobs:
           # TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tagName: ${{ github.ref_name }}
-          releaseName: "SSH ECHO ${{ github.ref_name }}"
+          releaseName: "SSH ECHO v${{ steps.version.outputs.version }}"
           releaseBody: |
-            ## SSH ECHO ${{ github.ref_name }}
+            ## SSH ECHO v${{ steps.version.outputs.version }}
 
             ### Downloads
             - **Windows**: `.msi` or `.exe` installer
