@@ -32,7 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - S0: `port_forward.rs` `start_local`/`start_dynamic` moved `rule_id`/`sid` into outer spawn then reused in inner spawn
 - S0: `error_event.rs` `timestamp` field type mismatch (u128 vs u64)
 
-## [0.5.0] - 2026-06-18
+## [0.6.0] - 2026-06-09
 
 ### Added
 - **Global command palette** (Cmd/Ctrl+K) — navigate pages, sessions, history
