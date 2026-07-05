@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Routes, Route, Navigate } from "react-router-dom";
-import { Toaster } from "sonner";
+import { Toaster, toast } from "sonner";
 import { Layout } from "@/components/Layout/Layout";
 import { HomePage } from "@/pages/HomePage";
 import { TerminalPage } from "@/pages/TerminalPage";
@@ -15,6 +15,7 @@ import { ErrorBoundary } from "@/components/ErrorBoundary/ErrorBoundary";
 import { useThemeStore } from "@/stores/themeStore";
 import { useI18n } from "@/i18n";
 import { reportEvent, getSentryDsn, initSentry, isEnabled } from "@/lib/telemetry";
+import { listenSshError } from "@/lib/tauri";
 
 export default function App() {
   const { theme } = useThemeStore();
@@ -65,6 +66,22 @@ export default function App() {
     return () => {
       clearTimeout(fadeTimer);
       clearTimeout(removeTimer);
+    };
+  }, []);
+
+  // 监听后端异步错误事件，统一以 toast 展示
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    listenSshError((payload) => {
+      toast.error(payload.message, {
+        description: payload.id ? `错误编号: ${payload.id}` : undefined,
+        duration: 6000,
+      });
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => {
+      unlisten?.();
     };
   }, []);
 

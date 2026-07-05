@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 use crate::{Error, Result};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HostConfig {
     pub name: String,
@@ -30,6 +30,25 @@ pub struct HostConfig {
     pub group: Option<String>,
     #[serde(default)]
     pub tags: Vec<String>,
+}
+
+impl std::fmt::Debug for HostConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HostConfig")
+            .field("name", &self.name)
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field("user", &self.user)
+            .field("auth_method", &self.auth_method)
+            .field("password", &crate::security::redact(self.password.as_deref().unwrap_or("")))
+            .field("identity_file", &self.identity_file)
+            .field("identity_passphrase", &crate::security::redact(self.identity_passphrase.as_deref().unwrap_or("")))
+            .field("timeout", &self.timeout)
+            .field("proxy_jump", &self.proxy_jump)
+            .field("group", &self.group)
+            .field("tags", &self.tags)
+            .finish()
+    }
 }
 
 fn default_port() -> u16 { 22 }

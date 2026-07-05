@@ -78,9 +78,8 @@ export function SftpPage() {
           message.toLowerCase().includes("ssh")
         ) {
           toast.error("SSH 会话已断开，请重新连接");
-        } else {
-          toast.error(`读取目录失败: ${message}`);
         }
+        // 其他错误已由底层 API 自动 toast
         setEntries([]);
       } finally {
         setLoading(false);
@@ -178,8 +177,8 @@ export function SftpPage() {
       }
       toast.success("已删除");
       await loadDir(path);
-    } catch (error) {
-      toast.error(`删除失败: ${String(error)}`);
+    } catch {
+      // 错误已由底层 API 自动 toast
     }
   };
 
@@ -193,8 +192,8 @@ export function SftpPage() {
       await sftpApi.createDir(sessionId, joinRemotePath(path, name));
       toast.success(`已创建 ${name}`);
       await loadDir(path);
-    } catch (error) {
-      toast.error(`创建失败: ${String(error)}`);
+    } catch {
+      // 错误已由底层 API 自动 toast
     }
   };
 
@@ -218,8 +217,8 @@ export function SftpPage() {
       }
       toast.success(`已上传 ${fileList.length} 个文件`);
       await loadDir(path);
-    } catch (error) {
-      toast.error(`上传失败: ${String(error)}`);
+    } catch {
+      // 错误已由底层 API 自动 toast
     } finally {
       setTransferring(false);
     }
@@ -265,8 +264,8 @@ export function SftpPage() {
       await sftpApi.rename(sessionId, selectedEntry.path, newPath);
       toast.success("已重命名");
       await loadDir(path);
-    } catch (error) {
-      toast.error(`重命名失败: ${String(error)}`);
+    } catch {
+      // 错误已由底层 API 自动 toast
     }
   };
 
@@ -283,8 +282,8 @@ export function SftpPage() {
       await sftpApi.setPermissions(sessionId, selectedEntry.path, permissions);
       toast.success("权限已更新");
       await loadDir(path);
-    } catch (error) {
-      toast.error(`权限修改失败: ${String(error)}`);
+    } catch {
+      // 错误已由底层 API 自动 toast
     }
   };
 

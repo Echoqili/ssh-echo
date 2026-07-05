@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::RwLock;
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 use crate::{Error, Result};
 
 pub fn register_commands(_app: &AppHandle) -> Result<()> {
@@ -133,4 +133,41 @@ impl ConfigState {
             config: Arc::new(RwLock::new(config)),
         }
     }
+}
+
+/// 打开日志目录（系统文件管理器）
+#[tauri::command]
+pub fn open_log_dir(app_handle: AppHandle) -> Result<String> {
+    let log_dir = app_handle
+        .path()
+        .app_log_dir()
+        .map_err(|e| Error::Config(format!("Get log dir: {}", e)))?;
+
+    std::fs::create_dir_all(&log_dir)?;
+
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("explorer")
+            .arg(&log_dir)
+            .spawn()
+            .ok();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(&log_dir)
+            .spawn()
+            .ok();
+    }
+    #[cfg(target_os = "linux")]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(&log_dir)
+            .spawn()
+            .ok();
+    }
+
+    let path_str = log_dir.to_string_lossy().to_string();
+    log::info!("Opened log directory: {}", path_str);
+    Ok(path_str)
 }

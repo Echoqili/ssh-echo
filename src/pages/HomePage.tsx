@@ -19,6 +19,8 @@ import {
   Search,
   Pencil,
   Key,
+  Download,
+  Upload,
 } from "lucide-react";
 import { useSessionStore, type Session } from "@/stores/sessionStore";
 import { useConnectionStore } from "@/stores/connectionStore";
@@ -27,6 +29,7 @@ import { uuid } from "@/lib/utils";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { Skeleton } from "@/components/Skeleton/Skeleton";
+import { save as saveDialog, open as openDialog } from "@tauri-apps/plugin-dialog";
 
 /**
  * 首页 - 极简风格
@@ -44,6 +47,7 @@ export function HomePage() {
     connections,
     loaded,
     masterPassword: storeMasterPassword,
+    rememberMasterPassword,
     load,
     save,
     add,
@@ -51,6 +55,9 @@ export function HomePage() {
     remove,
     search,
     changeMasterPassword,
+    exportTo,
+    importFrom,
+    setRememberMasterPassword,
   } = useConnectionStore();
   const [dialog, setDialog] = useState<"closed" | "create" | "edit">("closed");
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -71,12 +78,15 @@ export function HomePage() {
   const [searchQuery, setSearchQuery] = useState("");
   const filteredConnections = search(searchQuery);
 
-  // 首次加载：检查是否有加密存储
+  // 首次加载：尝试自动解锁，否则显示解锁对话框
   useEffect(() => {
     const init = async () => {
       const has = await useConnectionStore.getState().hasStore();
       if (has && !loaded) {
-        setShowUnlock(true);
+        const autoUnlocked = await useConnectionStore.getState().tryAutoUnlock();
+        if (!autoUnlocked) {
+          setShowUnlock(true);
+        }
       }
       setTimeout(() => setLoading(false), 600);
     };
@@ -142,7 +152,7 @@ export function HomePage() {
 
   const handleSaveConnection = async () => {
     if (!form.host || !form.user || !form.name) {
-      toast.error("请填写连接名、主机和用户名");
+      toast.error(t("home.fillRequired"));
       return;
     }
 
@@ -153,7 +163,7 @@ export function HomePage() {
 
     if (dialog === "edit" && editingId) {
       if (!storeMasterPassword) {
-        toast.error("请先解锁连接库");
+        toast.error(t("home.unlockFirst"));
         return;
       }
       update(editingId, {
@@ -167,7 +177,7 @@ export function HomePage() {
         tags,
       });
       await save(storeMasterPassword);
-      toast.success("连接已更新");
+      toast.success(t("home.connectionUpdated"));
       closeDialog();
       return;
     }
@@ -205,10 +215,10 @@ export function HomePage() {
       }
 
       closeDialog();
-      toast.success(`已连接到 ${form.host}`);
+      toast.success(t("home.connectedTo", { host: form.host }));
       navigate(`/terminal/${sessionId}`);
-    } catch (e) {
-      toast.error(`连接失败: ${e}`);
+    } catch {
+      // 错误已由底层 API 自动 toast
     }
   };
 
@@ -227,10 +237,10 @@ export function HomePage() {
         lastActiveAt: Date.now(),
       };
       addSession(session);
-      toast.success(`已连接到 ${conn.host}`);
+      toast.success(t("home.connectedTo", { host: conn.host }));
       navigate(`/terminal/${sessionId}`);
-    } catch (e) {
-      toast.error(`连接失败: ${e}`);
+    } catch {
+      // 错误已由底层 API 自动 toast
     }
   };
 
@@ -239,28 +249,32 @@ export function HomePage() {
     try {
       await load(masterPasswordInput);
       setShowUnlock(false);
-      toast.success("连接库已解锁");
-    } catch (e) {
-      toast.error(`解锁失败: ${e}`);
+      toast.success(t("home.vaultUnlocked"));
+    } catch {
+      // 错误已由底层 API 自动 toast
     }
+  };
+
+  const handleToggleRemember = async (checked: boolean) => {
+    await setRememberMasterPassword(checked);
   };
 
   const handleChangePassword = async () => {
     const { oldPassword, newPassword, confirmPassword } = changePasswordForm;
     if (!oldPassword || !newPassword) {
-      toast.error("请输入旧密码和新密码");
+      toast.error(t("home.enterOldAndNewPassword"));
       return;
     }
     if (newPassword !== confirmPassword) {
-      toast.error("两次输入的新密码不一致");
+      toast.error(t("home.passwordMismatch"));
       return;
     }
     try {
       await changeMasterPassword(oldPassword, newPassword);
       setShowChangePassword(false);
       setChangePasswordForm({ oldPassword: "", newPassword: "", confirmPassword: "" });
-    } catch (e) {
-      toast.error(`修改失败: ${e}`);
+    } catch {
+      // 错误已由底层 API 自动 toast
     }
   };
 
@@ -280,15 +294,51 @@ export function HomePage() {
           createdAt: Date.now(),
         });
       }
-      toast.success(`已导入 ${hosts.length} 个主机`);
-    } catch (e) {
-      toast.error(`导入失败: ${e}`);
+      toast.success(t("home.importedHosts", { count: hosts.length }));
+    } catch {
+      // 错误已由底层 API 自动 toast
     } finally {
       setImporting(false);
     }
   };
 
+  const handleExport = async () => {
+    if (!storeMasterPassword) {
+      toast.error("请先解锁连接库");
+      return;
+    }
+    try {
+      const filePath = await saveDialog({
+        title: t("home.exportTooltip"),
+        defaultPath: `ssh-echo-connections-${Date.now()}.json`,
+        filters: [{ name: "JSON", extensions: ["json"] }],
+      });
+      if (!filePath) return;
+      await exportTo(storeMasterPassword, filePath);
+    } catch {
+      // 错误已由底层 API 自动 toast
+    }
+  };
 
+  const handleImportEncrypted = async () => {
+    if (!storeMasterPassword) {
+      toast.error("请先解锁连接库");
+      return;
+    }
+    try {
+      const filePath = await openDialog({
+        title: t("home.importTooltip"),
+        filters: [{ name: "JSON", extensions: ["json"] }],
+      });
+      if (!filePath || Array.isArray(filePath)) return;
+      const mode = confirm(t("home.importModeConfirm"))
+        ? "replace"
+        : "merge";
+      await importFrom(storeMasterPassword, filePath, mode);
+    } catch {
+      // 错误已由底层 API 自动 toast
+    }
+  };
 
   return (
     <div className="h-full overflow-y-auto">
@@ -322,7 +372,7 @@ export function HomePage() {
             className="inline-flex h-10 items-center gap-2 rounded-md border bg-background px-5 text-sm font-medium transition-colors hover:bg-accent disabled:opacity-50"
           >
             <FolderOpen className="h-4 w-4" />
-            {importing ? "导入中..." : t("home.importFromSshConfig")}
+            {importing ? t("home.importing") : t("home.importFromSshConfig")}
           </button>
         </section>
 
@@ -353,19 +403,39 @@ export function HomePage() {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2 text-sm font-medium">
               <Server className="h-4 w-4 text-muted-foreground" />
-              <span>已保存连接</span>
+              <span>{t("home.savedConnections")}</span>
               <span className="text-muted-foreground">({filteredConnections.length})</span>
             </div>
             <div className="flex items-center gap-2">
-              {connections.length > 0 && (
+              {loaded && (
                 <button
-                  onClick={() => setShowChangePassword(true)}
+                  onClick={() => void handleImportEncrypted()}
                   className="inline-flex h-7 items-center gap-1 rounded-md border px-2 text-xs hover:bg-accent"
-                  title="修改主密码"
+                  title={t("home.importTooltip")}
                 >
-                  <Key className="h-3 w-3" />
-                  修改主密码
+                  <Upload className="h-3 w-3" />
+                  {t("home.import")}
                 </button>
+              )}
+              {connections.length > 0 && (
+                <>
+                  <button
+                    onClick={() => void handleExport()}
+                    className="inline-flex h-7 items-center gap-1 rounded-md border px-2 text-xs hover:bg-accent"
+                    title={t("home.exportTooltip")}
+                  >
+                    <Download className="h-3 w-3" />
+                    {t("home.export")}
+                  </button>
+                  <button
+                    onClick={() => setShowChangePassword(true)}
+                    className="inline-flex h-7 items-center gap-1 rounded-md border px-2 text-xs hover:bg-accent"
+                    title={t("home.changeMasterPassword")}
+                  >
+                    <Key className="h-3 w-3" />
+                    {t("home.changeMasterPassword")}
+                  </button>
+                </>
               )}
             </div>
           </div>
@@ -375,7 +445,7 @@ export function HomePage() {
               <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
               <input
                 type="text"
-                placeholder="搜索名称、主机或标签..."
+                placeholder={t("home.searchPlaceholder")}
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 className="h-8 w-full rounded-md border bg-background pl-8 pr-3 text-xs outline-none focus:border-primary"
@@ -387,19 +457,19 @@ export function HomePage() {
             <div
               className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3"
               role="list"
-              aria-label="加载中"
+              aria-label="Loading"
             >
               {Array.from({ length: 3 }).map((_, i) => (
                 <Skeleton key={i} variant="card" />
               ))}
             </div>
           ) : filteredConnections.length === 0 ? (
-            <EmptyState message={connections.length === 0 ? "暂无保存的连接" : "未找到匹配连接"} />
+            <EmptyState message={connections.length === 0 ? t("home.noSavedConnectionsEmpty") : t("home.noMatchingConnections")} />
           ) : (
             <div
               className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3"
               role="list"
-              aria-label="已保存连接"
+              aria-label={t("home.savedConnections")}
             >
               {filteredConnections.map((conn) => (
                 <ConnectionCard
@@ -408,7 +478,7 @@ export function HomePage() {
                   onConnect={() => void handleConnect(conn)}
                   onEdit={() => openEditDialog(conn)}
                   onRemove={() => {
-                    if (confirm(`从连接库删除「${conn.name}」?`)) remove(conn.id);
+                    if (confirm(t("home.deleteConfirm", { name: conn.name }))) remove(conn.id);
                   }}
                 />
               ))}
@@ -421,13 +491,13 @@ export function HomePage() {
           <section className="space-y-3">
             <div className="flex items-center gap-2 text-sm font-medium">
               <Clock className="h-4 w-4 text-muted-foreground" />
-              <span>当前会话</span>
+              <span>{t("home.activeSessions")}</span>
               <span className="text-muted-foreground">({sessions.length})</span>
             </div>
             <div
               className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3"
               role="list"
-              aria-label="当前会话"
+              aria-label={t("home.activeSessions")}
             >
               {sessions.map((s) => (
                 <SessionCard
@@ -435,7 +505,7 @@ export function HomePage() {
                   session={s}
                   onOpen={() => navigate(`/terminal/${s.id}`)}
                   onRemove={() => {
-                    if (confirm(`删除「${s.name}」?`)) removeSession(s.id);
+                    if (confirm(t("home.deleteSession", { name: s.name }))) removeSession(s.id);
                   }}
                 />
               ))}
@@ -456,31 +526,40 @@ export function HomePage() {
           >
             <div className="mb-4 flex items-center gap-2">
               <Lock className="h-5 w-5 text-primary" />
-              <h2 className="text-lg font-semibold">解锁连接库</h2>
+              <h2 className="text-lg font-semibold">{t("home.unlockVault")}</h2>
             </div>
             <p className="mb-3 text-xs text-muted-foreground">
-              连接配置已加密存储，请输入主密码解锁。
+              {t("home.unlockDescription")}
             </p>
             <input
               type="password"
-              placeholder="主密码"
+              placeholder={t("home.masterPassword")}
               value={masterPasswordInput}
               onChange={(e) => setMasterPasswordInput(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && handleUnlock()}
-              className="mb-4 flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus:border-primary"
+              className="mb-3 flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus:border-primary"
             />
+            <label className="mb-4 flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
+              <input
+                type="checkbox"
+                checked={rememberMasterPassword}
+                onChange={(e) => void handleToggleRemember(e.target.checked)}
+                className="h-4 w-4 rounded border-muted"
+              />
+              {t("home.rememberMasterPassword")}
+            </label>
             <div className="flex justify-end gap-2">
               <button
                 onClick={() => setShowUnlock(false)}
                 className="inline-flex h-9 items-center rounded-md border px-4 text-sm transition-colors hover:bg-accent"
               >
-                跳过
+                {t("home.skip")}
               </button>
               <button
                 onClick={handleUnlock}
                 className="inline-flex h-9 items-center rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
               >
-                解锁
+                {t("home.unlock")}
               </button>
             </div>
           </div>
@@ -499,12 +578,12 @@ export function HomePage() {
           >
             <div className="mb-4 flex items-center gap-2">
               <Key className="h-5 w-5 text-primary" />
-              <h2 className="text-lg font-semibold">修改主密码</h2>
+              <h2 className="text-lg font-semibold">{t("home.changeMasterPassword")}</h2>
             </div>
             <div className="grid gap-3">
               <input
                 type="password"
-                placeholder="旧密码"
+                placeholder={t("home.oldPassword")}
                 value={changePasswordForm.oldPassword}
                 onChange={(e) =>
                   setChangePasswordForm({
@@ -516,7 +595,7 @@ export function HomePage() {
               />
               <input
                 type="password"
-                placeholder="新密码"
+                placeholder={t("home.newPassword")}
                 value={changePasswordForm.newPassword}
                 onChange={(e) =>
                   setChangePasswordForm({
@@ -528,7 +607,7 @@ export function HomePage() {
               />
               <input
                 type="password"
-                placeholder="确认新密码"
+                placeholder={t("home.confirmPassword")}
                 value={changePasswordForm.confirmPassword}
                 onChange={(e) =>
                   setChangePasswordForm({
@@ -545,7 +624,7 @@ export function HomePage() {
                 onClick={() => setShowChangePassword(false)}
                 className="inline-flex h-9 items-center rounded-md border px-4 text-sm transition-colors hover:bg-accent"
               >
-                取消
+                {t("home.cancel")}
               </button>
               <button
                 onClick={() => void handleChangePassword()}
@@ -556,7 +635,7 @@ export function HomePage() {
                 }
                 className="inline-flex h-9 items-center rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
               >
-                确认修改
+                {t("home.confirmChange")}
               </button>
             </div>
           </div>
@@ -575,20 +654,20 @@ export function HomePage() {
           >
             <div className="mb-4 space-y-1">
               <h2 className="text-lg font-semibold">
-                {dialog === "edit" ? "编辑连接" : t("home.newConnection")}
+                {dialog === "edit" ? t("home.editConnection") : t("home.newConnection")}
               </h2>
               <p className="text-xs text-muted-foreground">
-                支持密码、公钥、Agent 认证
+                {t("home.authHint")}
               </p>
             </div>
             <div className="grid gap-3">
               <div className="space-y-1.5">
                 <label htmlFor="name" className="text-xs font-medium">
-                  连接名
+                  {t("home.connectionName")}
                 </label>
                 <input
                   id="name"
-                  placeholder="我的服务器"
+                  placeholder={t("home.connectionNamePlaceholder")}
                   value={form.name}
                   onChange={(e) => setForm({ ...form, name: e.target.value })}
                   className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus:border-primary"
@@ -597,11 +676,11 @@ export function HomePage() {
               <div className="grid grid-cols-3 gap-2">
                 <div className="col-span-2 space-y-1.5">
                   <label htmlFor="host" className="text-xs font-medium">
-                    主机
+                    {t("home.host")}
                   </label>
                   <input
                     id="host"
-                    placeholder="192.168.1.1 或 example.com"
+                    placeholder={t("home.hostPlaceholder")}
                     value={form.host}
                     onChange={(e) => setForm({ ...form, host: e.target.value })}
                     className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus:border-primary"
@@ -609,7 +688,7 @@ export function HomePage() {
                 </div>
                 <div className="space-y-1.5">
                   <label htmlFor="port" className="text-xs font-medium">
-                    端口
+                    {t("home.port")}
                   </label>
                   <input
                     id="port"
@@ -624,11 +703,11 @@ export function HomePage() {
               </div>
               <div className="space-y-1.5">
                 <label htmlFor="user" className="text-xs font-medium">
-                  用户名
+                  {t("home.username")}
                 </label>
                 <input
                   id="user"
-                  placeholder="root"
+                  placeholder={t("home.usernamePlaceholder")}
                   value={form.user}
                     onChange={(e) => setForm({ ...form, user: e.target.value })}
                   className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus:border-primary"
@@ -636,7 +715,7 @@ export function HomePage() {
               </div>
               <div className="space-y-1.5">
                 <label htmlFor="auth" className="text-xs font-medium">
-                  认证方式
+                  {t("home.authMethod")}
                 </label>
                 <select
                   id="auth"
@@ -649,15 +728,15 @@ export function HomePage() {
                   }
                   className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus:border-primary"
                 >
-                  <option value="password">密码</option>
-                  <option value="publickey">私钥</option>
+                  <option value="password">{t("home.authPassword")}</option>
+                  <option value="publickey">{t("home.authPublickey")}</option>
                   <option value="agent">SSH Agent</option>
                 </select>
               </div>
               {form.auth_method === "password" && (
                 <div className="space-y-1.5">
                   <label htmlFor="pwd" className="text-xs font-medium">
-                    密码
+                    {t("home.authPassword")}
                   </label>
                   <input
                     id="pwd"
@@ -673,7 +752,7 @@ export function HomePage() {
               {form.auth_method === "publickey" && (
                 <div className="space-y-1.5">
                   <label htmlFor="key" className="text-xs font-medium">
-                    私钥路径
+                    {t("home.privateKeyPath")}
                   </label>
                   <input
                     id="key"
@@ -688,11 +767,11 @@ export function HomePage() {
               )}
               <div className="space-y-1.5">
                 <label htmlFor="tags" className="text-xs font-medium">
-                  标签（逗号分隔）
+                  {t("home.tagsLabel")}
                 </label>
                 <input
                   id="tags"
-                  placeholder="prod, web, internal"
+                  placeholder={t("home.tagsPlaceholder")}
                   value={tagsInput}
                   onChange={(e) => setTagsInput(e.target.value)}
                   className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus:border-primary"
@@ -712,24 +791,24 @@ export function HomePage() {
                   />
                   <label htmlFor="save" className="flex items-center gap-1 text-xs">
                     <Save className="h-3 w-3" />
-                    保存到加密连接库
+                    {t("home.saveToVault")}
                   </label>
                 </div>
                 {saveConnection && (
                   <div className="space-y-1.5">
                     <label htmlFor="master" className="text-xs font-medium">
-                      主密码（用于加密/解密）
+                      {t("home.masterPasswordEncrypt")}
                     </label>
                     <input
                       id="master"
                       type="password"
-                      placeholder="设置一个主密码"
+                      placeholder={t("home.masterPasswordPlaceholder")}
                       value={masterPasswordInput}
                       onChange={(e) => setMasterPasswordInput(e.target.value)}
                       className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus:border-primary"
                     />
                     <p className="text-[10px] text-muted-foreground">
-                      首次使用请设置主密码，之后凭此密码解锁连接库。
+                      {t("home.masterPasswordHint")}
                     </p>
                   </div>
                 )}
@@ -741,7 +820,7 @@ export function HomePage() {
                 onClick={closeDialog}
                 className="inline-flex h-9 items-center rounded-md border px-4 text-sm transition-colors hover:bg-accent"
               >
-                取消
+                {t("home.cancel")}
               </button>
               <button
                 onClick={() => void handleSaveConnection()}
@@ -750,7 +829,7 @@ export function HomePage() {
                 }
                 className="inline-flex h-9 items-center rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
               >
-                {dialog === "edit" ? "保存" : "连接"}
+                {dialog === "edit" ? t("home.save") : t("home.connect")}
               </button>
             </div>
           </div>
@@ -797,6 +876,7 @@ function SessionCard({
   onOpen: () => void;
   onRemove: () => void;
 }) {
+  const { t } = useTranslation();
   const navigate = useNavigate();
   return (
     <div className="group rounded-lg border bg-card p-3 transition-colors hover:border-primary/50">
@@ -818,27 +898,27 @@ function SessionCard({
       <div className="mt-2 flex items-center gap-1">
         <ActionBtn
           icon={<TerminalIcon className="h-3 w-3" />}
-          label="终端"
+          label={t("home.terminal")}
           onClick={() => navigate(`/terminal/${s.id}`)}
-          ariaLabel={`打开 ${s.name} 的终端`}
+          ariaLabel={`${t("home.terminal")} ${s.name}`}
         />
         <ActionBtn
           icon={<FolderOpen className="h-3 w-3" />}
           label="SFTP"
           onClick={() => navigate(`/sftp/${s.id}`)}
-          ariaLabel={`打开 ${s.name} 的 SFTP`}
+          ariaLabel={`SFTP ${s.name}`}
         />
         <ActionBtn
           icon={<DatabaseIcon className="h-3 w-3" />}
-          label="数据库"
+          label={t("home.database")}
           onClick={() => navigate(`/database`)}
-          ariaLabel={`打开 ${s.name} 的数据库`}
+          ariaLabel={`${t("home.database")} ${s.name}`}
         />
         <ActionBtn
           icon={<Container className="h-3 w-3" />}
-          label="容器"
+          label={t("home.docker")}
           onClick={() => navigate(`/docker/${s.id}`)}
-          ariaLabel={`打开 ${s.name} 的容器`}
+          ariaLabel={`${t("home.docker")} ${s.name}`}
         />
         <div className="flex-1" />
         <button
@@ -847,8 +927,8 @@ function SessionCard({
             onRemove();
           }}
           className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity hover:bg-destructive/20 hover:text-destructive group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          aria-label={`删除会话 ${s.name}`}
-          title="删除"
+          aria-label={`${t("home.delete")} ${s.name}`}
+          title={t("home.delete")}
         >
           <Trash2 className="h-3 w-3" />
         </button>
@@ -909,6 +989,7 @@ function ConnectionCard({
   onEdit: () => void;
   onRemove: () => void;
 }) {
+  const { t } = useTranslation();
   return (
     <div className="group rounded-lg border bg-card p-3 transition-colors hover:border-primary/50">
       <button
@@ -940,9 +1021,9 @@ function ConnectionCard({
       <div className="mt-2 flex items-center gap-1">
         <ActionBtn
           icon={<TerminalIcon className="h-3 w-3" />}
-          label="连接"
+          label={t("home.connect")}
           onClick={onConnect}
-          ariaLabel={`连接到 ${c.name}`}
+          ariaLabel={`${t("home.connect")} ${c.name}`}
         />
         <div className="flex-1" />
         <button
@@ -951,8 +1032,8 @@ function ConnectionCard({
             onEdit();
           }}
           className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity hover:bg-accent hover:text-foreground group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          aria-label={`编辑 ${c.name}`}
-          title="编辑"
+          aria-label={`${t("home.edit")} ${c.name}`}
+          title={t("home.edit")}
         >
           <Pencil className="h-3 w-3" />
         </button>
@@ -962,8 +1043,8 @@ function ConnectionCard({
             onRemove();
           }}
           className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity hover:bg-destructive/20 hover:text-destructive group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          aria-label={`删除 ${c.name}`}
-          title="删除"
+          aria-label={`${t("home.delete")} ${c.name}`}
+          title={t("home.delete")}
         >
           <Trash2 className="h-3 w-3" />
         </button>

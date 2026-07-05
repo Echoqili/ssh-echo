@@ -1,10 +1,11 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
-import { ArrowLeft, Sun, Moon, Monitor, Languages, Terminal, Shield, Activity } from "lucide-react";
+import { ArrowLeft, Sun, Moon, Monitor, Languages, Terminal, Shield, Activity, FolderOpen } from "lucide-react";
 import { useThemeStore, type Theme } from "@/stores/themeStore";
 import { cn } from "@/lib/utils";
 import { isEnabled, setEnabled, getSentryDsn, setSentryDsn } from "@/lib/telemetry";
+import { configApi } from "@/lib/tauri";
 
 /**
  * 设置页 - 极简分栏
@@ -149,6 +150,30 @@ export function SettingsPage() {
             >
               <TelemetryToggle />
               <SentryConfig />
+            </Section>
+          )}
+
+          {section === "security" && (
+            <Section
+              title={
+                <span className="flex items-center gap-2">
+                  <FolderOpen className="h-4 w-4" />
+                  日志
+                </span>
+              }
+            >
+              <div className="space-y-2 text-sm">
+                <p className="text-xs text-muted-foreground">
+                  应用日志按天轮转写入系统日志目录，可用于排查问题。
+                </p>
+                <button
+                  onClick={() => configApi.openLogDir()}
+                  className="inline-flex h-9 items-center gap-2 rounded-md border bg-background px-3 text-sm hover:bg-accent"
+                >
+                  <FolderOpen className="h-3.5 w-3.5" />
+                  查看日志目录
+                </button>
+              </div>
             </Section>
           )}
         </div>

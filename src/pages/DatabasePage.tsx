@@ -238,9 +238,8 @@ export function DatabasePage() {
       } catch (e) {
         if (isConnectionLost(e)) {
           handleConnectionLost(cid, "获取数据库列表");
-        } else {
-          toast.error(`获取数据库列表失败: ${e}`);
         }
+        // 其他错误已由底层 API 自动 toast
       } finally {
         setTreeLoading(false);
       }
@@ -294,9 +293,8 @@ export function DatabasePage() {
         } catch (e) {
           if (isConnectionLost(e)) {
             handleConnectionLost(activeId, "获取表列表");
-          } else {
-            toast.error(`获取 ${db} 的表失败: ${e}`);
           }
+          // 其他错误已由底层 API 自动 toast
         }
       }
     }
@@ -319,9 +317,8 @@ export function DatabasePage() {
         } catch (e) {
           if (isConnectionLost(e)) {
             handleConnectionLost(activeId, "描述表");
-          } else {
-            toast.error(`描述表失败: ${e}`);
           }
+          // 其他错误已由底层 API 自动 toast
         }
       }
     }
@@ -337,8 +334,8 @@ export function DatabasePage() {
         setActiveId(Object.keys(rest)[0] ?? null);
       }
       toast.success("已断开");
-    } catch (e) {
-      toast.error(`断开失败: ${e}`);
+    } catch {
+      // 错误已由底层 API 自动 toast
     }
   };
 
@@ -379,9 +376,8 @@ export function DatabasePage() {
         toast.success("查询已取消");
       } else if (isConnectionLost(e)) {
         handleConnectionLost(activeId, "SQL 执行");
-      } else {
-        toast.error(`执行失败: ${e}`);
       }
+      // 其他错误已由底层 API 自动 toast
       reloadHistory(activeId);
     } finally {
       setRunning(false);
@@ -398,10 +394,10 @@ export function DatabasePage() {
     try {
       await dbApi.cancelQuery(activeQueryId);
       toast.success("已发送取消请求");
-    } catch (e) {
+    } catch {
+      // 错误已由底层 API 自动 toast
       cancelRequestedRef.current = false;
       setCancellingQuery(false);
-      toast.error(`取消失败: ${e}`);
     }
   };
 
@@ -900,7 +896,7 @@ function ConnectionDialog({
     } catch (e) {
       const msg = String(e);
       setTestStatus({ kind: "error", msg });
-      toast.error(`连接失败: ${msg}`);
+      // 错误已由底层 API 自动 toast
     } finally {
       setTesting(false);
     }
@@ -915,8 +911,8 @@ function ConnectionDialog({
     try {
       const id = await dbApi.connect(buildConfig());
       onConnected(id, buildConfig());
-    } catch (e) {
-      toast.error(`连接失败: ${e}`);
+    } catch {
+      // 错误已由底层 API 自动 toast
     } finally {
       setConnecting(false);
     }

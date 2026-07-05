@@ -55,7 +55,7 @@ pub struct SshTunnelConfig {
 }
 
 /// 数据库连接配置
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DbConnectionConfig {
     pub name: String,
@@ -67,6 +67,21 @@ pub struct DbConnectionConfig {
     pub database: Option<String>,
     /// 可选 SSH 隧道
     pub ssh_tunnel: Option<SshTunnelConfig>,
+}
+
+impl std::fmt::Debug for DbConnectionConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DbConnectionConfig")
+            .field("name", &self.name)
+            .field("db_type", &self.db_type)
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field("username", &self.username)
+            .field("password", &crate::security::redact(self.password.as_deref().unwrap_or("")))
+            .field("database", &self.database)
+            .field("ssh_tunnel", &self.ssh_tunnel)
+            .finish()
+    }
 }
 
 /// 数据库连接元数据（存储在 manager 中）
@@ -218,7 +233,9 @@ pub async fn db_connect(
             .await
             .map_err(|e| {
                 // 连接失败时主动 drop 隧道
-                Error::Database(format!("MySQL connect failed: {}", e))
+                // 错误信息可能包含带密码的连接 URL，落盘/返回前脱敏
+                let safe = crate::security::redact_url_password(&e.to_string());
+                Error::Database(format!("MySQL connect failed: {}", safe))
             })?;
 
         // 4. 组装并存储
@@ -309,7 +326,10 @@ pub async fn db_test_connection(
             .acquire_timeout(std::time::Duration::from_secs(5))
             .connect(&url)
             .await
-            .map_err(|e| Error::Database(format!("Connection failed: {}", e)))?;
+            .map_err(|e| {
+                let safe = crate::security::redact_url_password(&e.to_string());
+                Error::Database(format!("Connection failed: {}", safe))
+            })?;
 
         let ping_result = sqlx::query("SELECT 1")
             .execute(&pool)

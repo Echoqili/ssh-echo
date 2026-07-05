@@ -12,6 +12,7 @@
 //! - `config`  : 配置管理
 //! - `ssh_keys`: SSH 密钥管理
 //! - `import`  : 从其他客户端导入连接
+//! - `security`: 安全工具（敏感信息脱敏）
 
 pub mod ssh;
 pub mod sftp;
@@ -26,6 +27,9 @@ pub mod ssh_keys;
 pub mod connection;
 pub mod error;
 pub mod import;
+pub mod security;
+pub mod keychain;
+pub mod error_event;
 
 pub use error::{Error, Result};
 
@@ -47,6 +51,12 @@ pub fn run() {
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .plugin(
             tauri_plugin_log::Builder::new()
+                .targets([
+                    tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::Stdout),
+                    tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::LogDir {
+                        file_name: None,
+                    }),
+                ])
                 .filter(|meta| {
                     let target = meta.target();
                     target.starts_with("ssh_echo") || target.starts_with("sshlicco")
@@ -119,10 +129,20 @@ pub fn run() {
             connection::connection_save,
             connection::connection_load,
             connection::connection_has_store,
+            connection::connection_export,
+            connection::connection_import,
+            keychain::keychain_set_master_password,
+            keychain::keychain_get_master_password,
+            keychain::keychain_has_master_password,
+            keychain::keychain_delete_master_password,
+            config::open_log_dir,
         ])
         // 应用初始化
         .setup(|app| {
             let app_handle = app.handle().clone();
+
+            // 注册全局 AppHandle，用于后台任务发射错误事件
+            error_event::set_app_handle(app_handle.clone());
 
             // 初始化配置
             let config = config::AppConfig::load(&app_handle)?;
@@ -144,6 +164,7 @@ pub fn run() {
             crypto::register_commands(&app_handle)?;
             config::register_commands(&app_handle)?;
             connection::register_commands(&app_handle)?;
+            keychain::register_commands(&app_handle)?;
 
             // 初始化数据库管理器 + SQL 历史
             app.manage(db::DbManager::new());

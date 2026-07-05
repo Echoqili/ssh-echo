@@ -20,7 +20,7 @@ pub fn register_commands(_app: &AppHandle) -> Result<()> {
 }
 
 /// 前端传入的明文连接配置
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectionConfig {
     pub id: String,
@@ -33,6 +33,23 @@ pub struct ConnectionConfig {
     pub identity_file: Option<String>,
     pub passphrase: Option<String>,
     pub tags: Vec<String>,
+}
+
+impl std::fmt::Debug for ConnectionConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ConnectionConfig")
+            .field("id", &self.id)
+            .field("name", &self.name)
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field("user", &self.user)
+            .field("auth_method", &self.auth_method)
+            .field("password", &crate::security::redact(self.password.as_deref().unwrap_or("")))
+            .field("identity_file", &self.identity_file)
+            .field("passphrase", &crate::security::redact(self.passphrase.as_deref().unwrap_or("")))
+            .field("tags", &self.tags)
+            .finish()
+    }
 }
 
 /// 存储到磁盘的加密容器
@@ -165,4 +182,92 @@ pub fn connection_load(
 #[tauri::command]
 pub fn connection_has_store() -> Result<bool> {
     Ok(store_path()?.exists())
+}
+
+/// 导出加密连接配置到指定路径
+#[tauri::command]
+pub fn connection_export(
+    configs: Vec<ConnectionConfig>,
+    master_password: String,
+    target_path: String,
+) -> Result<()> {
+    let store = encrypt_configs(&configs, &master_password)?;
+    let content = serde_json::to_string_pretty(&store)
+        .map_err(|e| Error::Config(format!("Serialize store: {}", e)))?;
+    std::fs::write(&target_path, content)
+        .map_err(|e| Error::Config(format!("Write export file {}: {}", target_path, e)))?;
+    log::info!("📤 Exported encrypted connection store to {}", target_path);
+    Ok(())
+}
+
+/// 从指定路径导入加密连接配置
+#[tauri::command]
+pub fn connection_import(
+    master_password: String,
+    source_path: String,
+) -> Result<Vec<ConnectionConfig>> {
+    let content = std::fs::read_to_string(&source_path)
+        .map_err(|e| Error::Config(format!("Read import file {}: {}", source_path, e)))?;
+    let store: EncryptedConnectionStore = serde_json::from_str(&content)
+        .map_err(|e| Error::Config(format!("Parse import file {}: {}", source_path, e)))?;
+    log::info!("📥 Imported encrypted connection store from {}", source_path);
+    decrypt_configs(&store, &master_password)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_config() -> ConnectionConfig {
+        ConnectionConfig {
+            id: "c1".into(),
+            name: "prod".into(),
+            host: "192.168.1.1".into(),
+            port: 22,
+            user: "root".into(),
+            auth_method: "password".into(),
+            password: Some("secret".into()),
+            identity_file: Some("~/.ssh/id_ed25519".into()),
+            passphrase: Some("pass".into()),
+            tags: vec!["prod".into()],
+        }
+    }
+
+    #[test]
+    fn export_import_roundtrip_preserves_data() {
+        let password = "master-password";
+        let configs = vec![sample_config()];
+        let dir = std::env::temp_dir();
+        let path = dir.join(format!("ssh-echo-export-test-{}.json", uuid::Uuid::new_v4()));
+
+        connection_export(configs.clone(), password.into(), path.to_string_lossy().to_string())
+            .unwrap();
+
+        let loaded = connection_import(password.into(), path.to_string_lossy().to_string())
+            .unwrap();
+
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].id, configs[0].id);
+        assert_eq!(loaded[0].name, configs[0].name);
+        assert_eq!(loaded[0].host, configs[0].host);
+        assert_eq!(loaded[0].password, configs[0].password);
+        assert_eq!(loaded[0].passphrase, configs[0].passphrase);
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn import_with_wrong_password_fails() {
+        let password = "correct-horse";
+        let configs = vec![sample_config()];
+        let dir = std::env::temp_dir();
+        let path = dir.join(format!("ssh-echo-export-wrong-{}.json", uuid::Uuid::new_v4()));
+
+        connection_export(configs, password.into(), path.to_string_lossy().to_string()).unwrap();
+
+        let result = connection_import("wrong-password".into(), path.to_string_lossy().to_string());
+        assert!(result.is_err());
+
+        let _ = std::fs::remove_file(&path);
+    }
 }

@@ -358,17 +358,18 @@ impl SshClient {
     }
 
     /// 请求远程端口转发（服务器监听 remote_host:remote_port）
-    pub async fn request_remote_forward(&mut self, remote_host: &str, remote_port: u16) -> Result<()> {
+    /// 返回实际分配的端口；当请求 port == 0 时，服务器会分配一个可用端口。
+    pub async fn request_remote_forward(&mut self, remote_host: &str, remote_port: u16) -> Result<u16> {
         let handle = self.handle.as_mut()
             .ok_or_else(|| Error::Ssh("Not connected".into()))?;
-        handle
+        let allocated = handle
             .tcpip_forward(remote_host.to_string(), remote_port as u32)
             .await
             .map_err(|e| Error::Ssh(format!(
                 "tcpip_forward {}:{} failed: {}",
                 remote_host, remote_port, e
             )))?;
-        Ok(())
+        Ok(allocated as u16)
     }
 
     /// 取消远程端口转发

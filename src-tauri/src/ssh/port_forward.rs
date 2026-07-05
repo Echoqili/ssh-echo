@@ -13,9 +13,9 @@ use std::pin::Pin;
 use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Notify};
 use tokio::task::JoinHandle;
-use crate::{Error, Result};
+use crate::{error_event, Error, Result};
 
 /// 转发规则类型
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -61,6 +61,8 @@ struct ForwardTask {
     handle: JoinHandle<Result<()>>,
     /// 远程转发取消回调（调用 cancel_tcpip_forward）
     cancel: Option<CancelFn>,
+    /// 用于优雅通知任务退出的 Notify（主要用于远程转发占位任务）
+    shutdown: Option<Arc<Notify>>,
 }
 
 /// 端口转发管理器
@@ -107,6 +109,8 @@ impl PortForwardManager {
         let rule_id = uuid::Uuid::new_v4().to_string();
         let remote_target = remote_addr.clone();
         let sid = session_id.to_string();
+        let rule_id_for_task = rule_id.clone();
+        let sid_for_task = sid.clone();
 
         let open_channel_clone = open_channel.clone();
 
@@ -116,6 +120,15 @@ impl PortForwardManager {
                     Ok(v) => v,
                     Err(e) => {
                         log::warn!("Local forward accept failed: {}", e);
+                        error_event::emit_error(
+                            "本地端口转发接受连接失败",
+                            Some(serde_json::json!({
+                                "ruleId": rule_id_for_task,
+                                "sessionId": sid_for_task,
+                                "remoteAddr": remote_target,
+                                "error": e.to_string(),
+                            })),
+                        );
                         continue;
                     }
                 };
@@ -125,12 +138,24 @@ impl PortForwardManager {
                 let host = parts[0].to_string();
                 let port: u16 = parts.get(1).and_then(|s| s.parse().ok()).unwrap_or(22);
                 let open_channel = open_channel_clone.clone();
+                let rule_id_inner = rule_id_for_task.clone();
+                let sid_inner = sid_for_task.clone();
 
                 tokio::spawn(async move {
                     let channel = match open_channel(host.clone(), port).await {
                         Ok(c) => c,
                         Err(e) => {
                             log::warn!("Open tunnel {}:{} failed: {}", host, port, e);
+                            error_event::emit_error(
+                                "本地转发无法建立 SSH 隧道",
+                                Some(serde_json::json!({
+                                    "ruleId": rule_id_inner,
+                                    "sessionId": sid_inner,
+                                    "remoteHost": host,
+                                    "remotePort": port,
+                                    "error": e.to_string(),
+                                })),
+                            );
                             return;
                         }
                     };
@@ -155,6 +180,7 @@ impl PortForwardManager {
             session_id: sid,
             handle,
             cancel: None,
+            shutdown: None,
         });
 
         Ok(rule)
@@ -173,24 +199,28 @@ impl PortForwardManager {
     ) -> Result<ForwardRule>
     where
         F: Fn() -> Fut + Clone + Send + 'static,
-        Fut: std::future::Future<Output = Result<()>> + Send,
+        Fut: std::future::Future<Output = Result<u16>> + Send,
     {
-        let remote_addr = if remote_bind.contains(':') {
-            remote_bind.to_string()
-        } else {
-            format!("{}:0", remote_bind)
-        };
+        let (requested_host, requested_port) = Self::parse_remote_addr(remote_bind);
+        let remote_addr = format!("{}:{}", requested_host, requested_port);
 
-        request_forward().await?;
+        let allocated_port = request_forward().await?;
+        // 若请求端口为 0，使用服务器返回的实际端口更新规则地址
+        let actual_remote_addr = if requested_port == 0 && allocated_port != 0 {
+            format!("{}:{}", requested_host, allocated_port)
+        } else {
+            remote_addr.clone()
+        };
 
         let rule_id = uuid::Uuid::new_v4().to_string();
         let sid = session_id.to_string();
         let local_target = format!("{}:{}", local_host, local_port);
 
-        // 远程转发没有本地监听任务，handle 仅作为占位/取消信号
+        // 远程转发没有本地监听任务，用 Notify 占位，stop 时优雅唤醒
+        let shutdown = Arc::new(Notify::new());
+        let shutdown_clone = shutdown.clone();
         let handle = tokio::spawn(async move {
-            // 保持任务存活，直到被 abort
-            tokio::time::sleep(std::time::Duration::from_secs(u64::MAX / 4)).await;
+            shutdown_clone.notified().await;
             Ok(())
         });
 
@@ -198,7 +228,7 @@ impl PortForwardManager {
             id: rule_id.clone(),
             kind: ForwardKind::Remote,
             local_addr: local_target.clone(),
-            remote_addr: remote_addr.clone(),
+            remote_addr: actual_remote_addr.clone(),
             session_id: sid.clone(),
             active: true,
         };
@@ -210,6 +240,7 @@ impl PortForwardManager {
             session_id: sid,
             handle,
             cancel: None,
+            shutdown: Some(shutdown),
         });
 
         Ok(rule)
@@ -243,6 +274,8 @@ impl PortForwardManager {
 
         let rule_id = uuid::Uuid::new_v4().to_string();
         let sid = session_id.to_string();
+        let rule_id_for_task = rule_id.clone();
+        let sid_for_task = sid.clone();
         let open_channel_clone = open_channel.clone();
 
         let handle = tokio::spawn(async move {
@@ -251,15 +284,35 @@ impl PortForwardManager {
                     Ok(v) => v,
                     Err(e) => {
                         log::warn!("Dynamic forward accept failed: {}", e);
+                        error_event::emit_error(
+                            "SOCKS5 动态转发接受连接失败",
+                            Some(serde_json::json!({
+                                "ruleId": rule_id_for_task,
+                                "sessionId": sid_for_task,
+                                "localAddr": actual_addr.to_string(),
+                                "error": e.to_string(),
+                            })),
+                        );
                         continue;
                     }
                 };
                 log::debug!("SOCKS5 connection from {}", peer);
 
                 let open_channel = open_channel_clone.clone();
+                let rule_id_inner = rule_id_for_task.clone();
+                let sid_inner = sid_for_task.clone();
                 tokio::spawn(async move {
                     if let Err(e) = handle_socks5_connection(local, open_channel).await {
                         log::debug!("SOCKS5 handler error: {}", e);
+                        error_event::emit_error(
+                            "SOCKS5 连接处理失败",
+                            Some(serde_json::json!({
+                                "ruleId": rule_id_inner,
+                                "sessionId": sid_inner,
+                                "peer": peer.to_string(),
+                                "error": e.to_string(),
+                            })),
+                        );
                     }
                 });
             }
@@ -281,9 +334,31 @@ impl PortForwardManager {
             session_id: sid,
             handle,
             cancel: None,
+            shutdown: None,
         });
 
         Ok(rule)
+    }
+
+    /// 解析远程地址为 (host, port)
+    /// - "host:port" -> (host, port)
+    /// - "8080"      -> ("0.0.0.0", 8080)
+    /// - "host"      -> (host, 0)
+    fn parse_remote_addr(addr: &str) -> (String, u16) {
+        let parts: Vec<&str> = addr.rsplitn(2, ':').collect();
+        match parts.len() {
+            2 => {
+                let port = parts[0].parse().unwrap_or(0);
+                (parts[1].to_string(), port)
+            }
+            _ => {
+                if let Ok(port) = addr.parse::<u16>() {
+                    ("0.0.0.0".to_string(), port)
+                } else {
+                    (addr.to_string(), 0)
+                }
+            }
+        }
     }
 
     /// 处理远程转发收到的新连接
@@ -292,10 +367,14 @@ impl PortForwardManager {
             let rules = self.rules.lock().await;
             let key = rules.iter()
                 .filter(|(_, t)| {
-                    t.kind == ForwardKind::Remote
-                        && t.session_id == event.session_id
-                        && t.remote_addr.starts_with(&event.connected_address)
-                        && t.remote_addr.ends_with(&format!(":{}", event.connected_port))
+                    if t.kind != ForwardKind::Remote || t.session_id != event.session_id {
+                        return false;
+                    }
+                    let (host, port) = Self::parse_remote_addr(&t.remote_addr);
+                    // 若规则端口为 0（让服务器分配），只按主机匹配；否则精确匹配 host:port
+                    let host_match = host == event.connected_address;
+                    let port_match = port == 0 || port as u32 == event.connected_port;
+                    host_match && port_match
                 })
                 .map(|(id, _)| id.clone())
                 .next();
@@ -307,6 +386,14 @@ impl PortForwardManager {
                 "No remote forward rule for {}:{} on session {}",
                 event.connected_address, event.connected_port, event.session_id
             );
+            error_event::emit_error(
+                "远程转发无匹配规则",
+                Some(serde_json::json!({
+                    "sessionId": event.session_id,
+                    "connectedAddress": event.connected_address,
+                    "connectedPort": event.connected_port,
+                })),
+            );
             return;
         };
 
@@ -315,6 +402,16 @@ impl PortForwardManager {
                 Ok(s) => s,
                 Err(e) => {
                     log::warn!("Remote forward connect to {} failed: {}", local_target, e);
+                    error_event::emit_error(
+                        "远程转发连接本地目标失败",
+                        Some(serde_json::json!({
+                            "localTarget": local_target,
+                            "sessionId": event.session_id,
+                            "connectedAddress": event.connected_address,
+                            "connectedPort": event.connected_port,
+                            "error": e.to_string(),
+                        })),
+                    );
                     return;
                 }
             };
@@ -332,6 +429,9 @@ impl PortForwardManager {
                 log::warn!("Remote forward cancel failed: {}", e);
             }
         }
+        if let Some(notify) = task.shutdown.take() {
+            notify.notify_one();
+        }
         task.handle.abort();
         log::info!("Stopped forward {}", rule_id);
         Ok(())
@@ -348,6 +448,9 @@ impl PortForwardManager {
             if let Some(mut t) = rules.remove(&id) {
                 if let Some(cancel) = t.cancel.take() {
                     let _ = cancel().await;
+                }
+                if let Some(notify) = t.shutdown.take() {
+                    notify.notify_one();
                 }
                 t.handle.abort();
             }

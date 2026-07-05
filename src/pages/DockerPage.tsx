@@ -49,8 +49,8 @@ export function DockerPage() {
         const list = await dockerApi.listImages(sessionId);
         setImages(list);
       }
-    } catch (e) {
-      toast.error(`加载失败: ${e}`);
+    } catch {
+      // 错误已由底层 API 自动 toast
     } finally {
       setLoading(false);
     }
@@ -99,8 +99,8 @@ export function DockerPage() {
           break;
       }
       refresh();
-    } catch (e) {
-      toast.error(`操作失败: ${e}`);
+    } catch {
+      // 错误已由底层 API 自动 toast
     }
   };
 
@@ -124,8 +124,8 @@ export function DockerPage() {
       await dockerApi.removeImage(sessionId, image.id);
       toast.success(`镜像 ${image.repository}:${image.tag} 已删除`);
       refresh();
-    } catch (e) {
-      toast.error(`删除失败: ${e}`);
+    } catch {
+      // 错误已由底层 API 自动 toast
     }
   };
 

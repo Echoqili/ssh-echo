@@ -22,7 +22,9 @@ openspec/
 │   ├── docker-management/
 │   ├── security/
 │   ├── ui-product/
-│   └── persistence/
+│   ├── persistence/
+│   ├── release-engineering/
+│   └── connection-library/
 └── changes/               ← In-flight & archived changes
     ├── <change-name>/
     │   ├── .openspec.yaml

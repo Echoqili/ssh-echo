@@ -308,11 +308,12 @@ impl SshSession {
     }
 
     /// 请求远程端口转发（服务器监听 remote_host:remote_port）
+    /// 返回实际分配的端口（请求 port == 0 时由服务器分配）。
     pub async fn request_remote_forward(
         &self,
         remote_host: &str,
         remote_port: u16,
-    ) -> Result<()> {
+    ) -> Result<u16> {
         let mut client = self.client.lock().await;
         client.request_remote_forward(remote_host, remote_port).await
     }

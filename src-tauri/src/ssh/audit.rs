@@ -201,6 +201,12 @@ impl AuditLog {
         let id = inner.next_id;
         inner.next_id += 1;
 
+        // 落盘前对 details 进行脱敏，避免密码/密钥/URL 凭据进入审计日志
+        let details = record.details.map(|mut d| {
+            crate::security::redact_json(&mut d);
+            d
+        });
+
         let event = AuditEvent {
             id,
             timestamp: Utc::now().timestamp_millis(),
@@ -211,7 +217,7 @@ impl AuditLog {
             host: record.host,
             username: record.username,
             summary: record.summary,
-            details: record.details,
+            details,
             duration_ms: record.duration_ms,
         };
 

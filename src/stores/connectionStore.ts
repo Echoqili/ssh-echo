@@ -1,13 +1,15 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import { connectionApi, type SavedConnection } from "@/lib/tauri";
+import { connectionApi, keychainApi, type SavedConnection } from "@/lib/tauri";
 import { toast } from "sonner";
 
 interface ConnectionStore {
   connections: SavedConnection[];
   loaded: boolean;
   masterPassword: string | null;
+  rememberMasterPassword: boolean;
   setMasterPassword: (password: string | null) => void;
+  setRememberMasterPassword: (value: boolean) => Promise<void>;
   load: (masterPassword: string) => Promise<void>;
   save: (masterPassword: string) => Promise<void>;
   add: (conn: SavedConnection) => void;
@@ -16,6 +18,9 @@ interface ConnectionStore {
   hasStore: () => Promise<boolean>;
   search: (query: string) => SavedConnection[];
   changeMasterPassword: (oldPassword: string, newPassword: string) => Promise<void>;
+  exportTo: (masterPassword: string, targetPath: string) => Promise<void>;
+  importFrom: (masterPassword: string, sourcePath: string, mode: "merge" | "replace") => Promise<void>;
+  tryAutoUnlock: () => Promise<boolean>;
 }
 
 export const useConnectionStore = create<ConnectionStore>()(
@@ -24,9 +29,17 @@ export const useConnectionStore = create<ConnectionStore>()(
       connections: [],
       loaded: false,
       masterPassword: null,
+      rememberMasterPassword: false,
 
       setMasterPassword: (password) => {
         set({ masterPassword: password });
+      },
+
+      setRememberMasterPassword: async (value) => {
+        set({ rememberMasterPassword: value });
+        if (!value) {
+          await keychainApi.deleteMasterPassword().catch(() => {});
+        }
       },
 
       hasStore: async () => {
@@ -40,11 +53,17 @@ export const useConnectionStore = create<ConnectionStore>()(
       load: async (masterPassword) => {
         const list = await connectionApi.load(masterPassword);
         set({ connections: list, loaded: true, masterPassword });
+        if (get().rememberMasterPassword) {
+          await keychainApi.setMasterPassword(masterPassword).catch(() => {});
+        }
       },
 
       save: async (masterPassword) => {
         await connectionApi.save(get().connections, masterPassword);
         set({ masterPassword });
+        if (get().rememberMasterPassword) {
+          await keychainApi.setMasterPassword(masterPassword).catch(() => {});
+        }
         toast.success("连接配置已加密保存");
       },
 
@@ -86,10 +105,50 @@ export const useConnectionStore = create<ConnectionStore>()(
         await connectionApi.save(list, newPassword);
         toast.success("主密码已修改");
       },
+
+      exportTo: async (masterPassword, targetPath) => {
+        await connectionApi.export(get().connections, masterPassword, targetPath);
+        toast.success("连接配置已导出");
+      },
+
+      importFrom: async (masterPassword, sourcePath, mode) => {
+        const imported = await connectionApi.import(masterPassword, sourcePath);
+        if (mode === "replace") {
+          set({ connections: imported, masterPassword });
+          await connectionApi.save(imported, masterPassword);
+          toast.success(`已导入 ${imported.length} 个连接并覆盖现有配置`);
+        } else {
+          const existing = get().connections;
+          const existingIds = new Set(existing.map((c) => c.id));
+          const merged = [
+            ...existing,
+            ...imported.filter((c) => !existingIds.has(c.id)),
+          ];
+          set({ connections: merged, masterPassword });
+          await connectionApi.save(merged, masterPassword);
+          toast.success(`已合并 ${imported.length} 个连接`);
+        }
+      },
+
+      tryAutoUnlock: async () => {
+        if (!get().rememberMasterPassword) return false;
+        try {
+          const password = await keychainApi.getMasterPassword();
+          if (!password) return false;
+          await get().load(password);
+          toast.success("已通过系统钥匙串自动解锁");
+          return true;
+        } catch {
+          return false;
+        }
+      },
     }),
     {
       name: "ssh-echo-connection-meta",
-      partialize: (state) => ({ loaded: state.loaded }),
+      partialize: (state) => ({
+        loaded: state.loaded,
+        rememberMasterPassword: state.rememberMasterPassword,
+      }),
     }
   )
 );

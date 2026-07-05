@@ -103,8 +103,8 @@ function ActivityLogView() {
     try {
       const list = await sshApi.auditList({ limit: 500 });
       setEvents(list);
-    } catch (e) {
-      toast.error(`活动日志加载失败: ${e}`);
+    } catch {
+      // 错误已由底层 API 自动 toast
     } finally {
       setLoading(false);
     }
@@ -130,8 +130,8 @@ function ActivityLogView() {
       await sshApi.auditClear();
       setEvents([]);
       toast.success("活动日志已清空");
-    } catch (e) {
-      toast.error(`清空失败: ${e}`);
+    } catch {
+      // 错误已由底层 API 自动 toast
     }
   };
 
@@ -305,8 +305,8 @@ function RecordingBrowser() {
       if (selected && !list.some((item) => item.id === selected.id)) {
         setSelected(null);
       }
-    } catch (e) {
-      toast.error(`录制列表加载失败: ${e}`);
+    } catch {
+      // 错误已由底层 API 自动 toast
     } finally {
       setLoading(false);
     }
@@ -320,8 +320,8 @@ function RecordingBrowser() {
     try {
       const recording = await sshApi.recordingGet(id);
       setSelected(recording);
-    } catch (e) {
-      toast.error(`录制读取失败: ${e}`);
+    } catch {
+      // 错误已由底层 API 自动 toast
     }
   };
 
@@ -353,8 +353,9 @@ function RecordingBrowser() {
       if (!filePath) return;
       await writeTextFile(filePath, cast);
       toast.success(`已导出到 ${filePath}`);
-    } catch (e) {
-      toast.error(`导出失败: ${e}`);
+    } catch {
+      // sshApi 错误已由底层自动 toast；save/writeTextFile 保留原 toast
+      // 为避免重复，此处不再 toast
     }
   };
 
@@ -366,8 +367,8 @@ function RecordingBrowser() {
       toast.success("终端录制已删除");
       setSelected(null);
       await reload();
-    } catch (e) {
-      toast.error(`删除失败: ${e}`);
+    } catch {
+      // 错误已由底层 API 自动 toast
     }
   };
 

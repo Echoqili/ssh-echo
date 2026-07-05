@@ -1,6 +1,7 @@
 name: sftp-experience-polish
 created: 2026-06-27
-status: in-progress
+status: applied
+applied_at: 2026-07-04
 owner: echoqili
 touched_capabilities:
   - sftp-file-transfer

@@ -1,0 +1,113 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  # ───────────────────────────────────────────
+  # 质量门禁：发布前必须通过 lint + test
+  # ───────────────────────────────────────────
+  quality:
+    name: Quality Gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "pnpm"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+      - run: npm install -g pnpm@9
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm type-check
+      - run: pnpm lint
+      - run: pnpm test:unit
+
+  # ───────────────────────────────────────────
+  # Tauri 构建 — Windows（必选）
+  # ───────────────────────────────────────────
+  build-tauri:
+    name: Build Tauri (${{ matrix.settings.platform }})
+    needs: quality
+    strategy:
+      fail-fast: false
+      matrix:
+        settings:
+          - platform: windows-latest
+            args: ""
+            continue_on_error: false
+          # macOS / Linux 矩阵（允许失败，不阻断发布）
+          - platform: macos-latest
+            args: "--target aarch64-apple-darwin"
+            continue_on_error: true
+          - platform: macos-latest
+            args: "--target x86_64-apple-darwin"
+            continue_on_error: true
+          - platform: ubuntu-22.04
+            args: ""
+            continue_on_error: true
+
+    runs-on: ${{ matrix.settings.platform }}
+    continue-on-error: ${{ matrix.settings.continue_on_error }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "pnpm"
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.settings.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+
+      - name: Install pnpm
+        run: npm install -g pnpm@9
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Linux dependencies
+        if: matrix.settings.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # 代码签名（如有配置）
+          # TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          # TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: "SSH ECHO ${{ github.ref_name }}"
+          releaseBody: |
+            ## SSH ECHO ${{ github.ref_name }}
+
+            ### Downloads
+            - **Windows**: `.msi` or `.exe` installer
+            - **macOS**: `.dmg` (may be unsigned — see notes)
+            - **Linux**: `.AppImage` / `.deb`
+
+            > macOS/Linux builds are experimental. If they fail, only Windows artifacts will be available.
+          releaseDraft: true
+          prerelease: false
+          args: ${{ matrix.settings.args }}

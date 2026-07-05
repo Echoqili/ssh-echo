@@ -1,0 +1,17 @@
+name: v1.0 生产就绪硬化
+owner: ai
+created_at: "2026-06-27"
+mode: think
+risk_level: medium
+gate_mode: auto-review
+domain: release-engineering
+summary: 硬化现有功能、补齐 v1.0 上线所需的测试、安全、发布工程与文档
+touched_capabilities:
+  - ssh-connection
+  - ssh-command-execution
+  - ssh-session-management
+  - sftp-file-transfer
+  - persistence
+  - security
+  - ui-product
+  - release-engineering

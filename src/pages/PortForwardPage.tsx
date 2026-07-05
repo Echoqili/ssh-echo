@@ -39,8 +39,8 @@ export function PortForwardPage() {
     try {
       const list = await sshApi.listPortForwards();
       setRules(list);
-    } catch (e) {
-      toast.error(`加载失败: ${e}`);
+    } catch {
+      // 错误已由底层 API 自动 toast
     } finally {
       setLoading(false);
     }
@@ -78,8 +78,8 @@ export function PortForwardPage() {
       toast.success("转发规则已创建");
       setShowAdd(false);
       refresh();
-    } catch (e) {
-      toast.error(`创建失败: ${e}`);
+    } catch {
+      // 错误已由底层 API 自动 toast
     }
   };
 
@@ -88,8 +88,8 @@ export function PortForwardPage() {
       await sshApi.stopPortForward(rule.id);
       toast.success("已停止");
       refresh();
-    } catch (e) {
-      toast.error(`停止失败: ${e}`);
+    } catch {
+      // 错误已由底层 API 自动 toast
     }
   };
 
