@@ -693,3 +693,53 @@ openspec/
 - `pnpm type-check ✅` · `pnpm lint ✅` · `pnpm test:unit 39/39 ✅`
 
 **提交：** `feat: terminal history navigation with up/down arrows`（已 push 到 origin/main）。
+
+---
+
+## 15. v1.0 生产级硬化 & 正式发布 (2026-07-04) ✅
+
+> 目标：把现有功能硬化到可对外发布的基线，补齐安全、测试、发布工程与文档。
+
+### 15.1 新增能力
+
+| 能力 | 关键文件 | 说明 |
+|------|----------|------|
+| 连接配置导出/导入加密 JSON | [src-tauri/src/connection/mod.rs](file:///d:/pyworkplace/ssh-echo/src-tauri/src/connection/mod.rs) / [src/pages/HomePage.tsx](file:///d:/pyworkplace/ssh-echo/src/pages/HomePage.tsx) | 支持 merge / replace 两种导入模式；Argon2 + ChaCha20-Poly1305 |
+| 主密码 Keychain | [src-tauri/src/keychain.rs](file:///d:/pyworkplace/ssh-echo/src-tauri/src/keychain.rs) / [src/stores/connectionStore.ts](file:///d:/pyworkplace/ssh-echo/src/stores/connectionStore.ts) | 系统凭据库封装；启动自动解锁 |
+| 全局错误 toast | [src-tauri/src/error_event.rs](file:///d:/pyworkplace/ssh-echo/src-tauri/src/error_event.rs) / [src/App.tsx](file:///d:/pyworkplace/ssh-echo/src/App.tsx) | `ssh://error` 后端事件通道 + Sonner 前端提示 |
+| 敏感信息保护 | [src-tauri/src/security/secret.rs](file:///d:/pyworkplace/ssh-echo/src-tauri/src/security/secret.rs) | `SecretString`、`redact_json`、URL 密码脱敏 |
+| 本地日志落盘 | Settings 页"日志"区块 | `tauri-plugin-log` + LogDir，支持"查看日志目录" |
+
+### 15.2 体验优化
+
+- **连接管理器 UI** — [HomePage.tsx](file:///d:/pyworkplace/ssh-echo/src/pages/HomePage.tsx) 重构会话卡片、连接库导入/导出入口。
+- **SFTP 体验打磨** — [SftpPage.tsx](file:///d:/pyworkplace/ssh-echo/src/pages/SftpPage.tsx) 拖拽上传、重命名、chmod、面包屑优化。
+- **远程转发停止修复** — [port_forward.rs](file:///d:/pyworkplace/ssh-echo/src-tauri/src/ssh/port_forward.rs) 替换 `sleep` 占位，`cancel_tcpip_forward` 正确释放端口。
+
+### 15.3 测试补强
+
+- **Rust 集成测试** 4 个：本地转发生命周期、导出导入 roundtrip、错误密码导入失败、停止不存在转发返回错误。
+- **前端单元测试**新增：`commandStore` 8 个、`connectionStore` 11 个、Terminal 历史导航 8 个。
+- **Playwright E2E**扩展：连接表单对话框、侧边栏导航、命令面板。
+
+### 15.4 发布工程
+
+- [release.yml](file:///d:/pyworkplace/ssh-echo/.github/workflows/release.yml) Windows 必需 + macOS/Linux `continue-on-error` 矩阵。
+- 版本号统一为 **1.0.0**：`package.json` / `src-tauri/Cargo.toml` / `src-tauri/tauri.conf.json`。
+
+### 15.5 OpenSpec 归档
+
+- `2026-07-04-connection-manager-ui/` 归档
+- `2026-07-04-sftp-experience-polish/` 归档
+- `20260627-v1-0-production-hardening/` 归档
+- 稳定规范新增：`connection-library/`、`release-engineering/`
+
+### 15.6 发布前验证
+
+- `pnpm test:unit 66/66 ✅`
+- `cargo test 41/41 ✅`（1 ignored：系统 keychain 不可用）
+- `pnpm type-check ✅`
+- `pnpm lint ✅`
+- `cargo check ✅`
+
+**提交：** `release: v1.0.0`

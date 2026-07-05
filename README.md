@@ -17,24 +17,30 @@ Built with **Tauri 2** (Rust) + **React 19** + **TypeScript 5**. No Electron, te
 - 🖥️ **Full PTY shell** — xterm.js with search, web links, and WebGL rendering
 - 📁 **SFTP files** — remote browsing, mkdir/delete, upload/download, and remote text editing
 - 🗄️ **Database** — MySQL/MariaDB-compatible client with optional SSH tunnel and cancellable SQL execution
+- 🐳 **Docker management** — list/start/stop/restart/remove containers and images via SSH
+- 🔀 **Port forwarding** — local, remote, and dynamic SOCKS5 forwarding with proper cleanup
+- 🔄 **Connection export/import** — encrypted JSON backup/restore with merge or replace modes
+- 🔑 **Master password keychain** — system keyring integration with auto-unlock on startup
+- 🛡️ **Security hardening** — sensitive field redaction in logs/errors, `SecretString` wrapper, URL password scrubbing
+- 🚨 **Global error handling** — backend `ssh://error` event channel + frontend toast for all failures
 - 🧾 **Audit & recordings** — structured SSH/SFTP/database activity log plus terminal recording playback, deletion, JSON/asciicast export
-- ⌨️ **Power user tools** — `Cmd+K` command palette, SQL bookmarks, CSV/JSON export
+- ⌨️ **Power user tools** — `Cmd+K` command palette, SQL bookmarks, CSV/JSON export, fish-style inline history
+- 📝 **Local logging** — daily-rotated log files with "View Logs" entry in Settings
 - 🌍 **i18n** — Chinese & English
 - 📦 **Telemetry off by default** — optional Sentry reporting only runs after opt-in
 
 ### In progress
 
-- Docker management via SSH
 - MCP server integration for AI agents
 
 ## 📥 Install
 
 ### Pre-built binaries (recommended)
 
-Download the latest release for your platform:
-- 🪟 **Windows**: `ssh-echo-x.x.x-setup.exe`
-- 🍎 **macOS**: `ssh-echo-x.x.x.dmg` (Universal: Intel + Apple Silicon)
-- 🐧 **Linux**: `ssh-echo-x.x.x.AppImage` / `.deb` / `.rpm`
+Download the latest release from [GitHub Releases](https://github.com/Echoqili/ssh-echo/releases):
+- 🪟 **Windows**: `ssh-echo_x.x.x_x64-setup.exe` / `.msi`
+- 🍎 **macOS**: `.dmg` (Universal: Intel + Apple Silicon — experimental)
+- 🐧 **Linux**: `.AppImage` / `.deb` (experimental)
 
 ### Build from source
 
@@ -119,7 +125,7 @@ pnpm dev            # Vite dev server (browser preview)
 pnpm tauri:dev      # Tauri window with dev tools
 pnpm type-check     # tsc --noEmit
 pnpm lint           # ESLint
-pnpm test:unit      # Vitest unit tests (29 tests, 0.5s)
+pnpm test:unit      # Vitest unit tests (66 tests, 9 suites)
 pnpm test:unit:watch # Vitest in watch mode
 pnpm coverage       # Generate coverage report
 pnpm size:check     # Verify binary size budget
@@ -140,9 +146,20 @@ See [openspec/README.md](openspec/README.md) for details.
 ## 🧪 Testing
 
 ```bash
-pnpm test:unit        # Unit tests (vitest)
-pnpm test             # Integration test (requires remote SSH host)
-pnpm test:local       # Local integration test
+# Frontend
+pnpm test:unit        # Unit tests — vitest (66 tests)
+pnpm test:unit:watch  # Watch mode
+pnpm coverage         # Coverage report
+
+# Backend (Rust)
+cd src-tauri && cargo test          # Unit + integration tests (41 tests)
+cd src-tauri && cargo clippy        # Lint
+
+# E2E
+pnpm test:e2e         # Playwright smoke tests
+
+# Integration (requires SSH host)
+pnpm test 192.168.58.130 user pass
 ```
 
 ## 🤝 Contributing

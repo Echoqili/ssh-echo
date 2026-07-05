@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-07-04
+
+### Added
+- **Connection export/import** — encrypted JSON export/import with merge/replace modes
+- **Master password keychain** — system keyring integration (Windows Credential Manager / macOS Keychain / Linux Secret Service) with "remember password" and auto-unlock on startup
+- **Global error handling** — `ssh://error` backend event channel + frontend toast; all Tauri command errors surface via Sonner toasts
+- **Sensitive data protection** — `security::secret` module with `SecretString`, `redact_json`, URL password redaction; `ConnectionConfig` Debug impl redacts passwords/passphrases
+- **Remote forward fix** — replaced `sleep` placeholder with `Notify`-based shutdown; `cancel_tcpip_forward` called on stop; port release verified
+- **Local log rotation** — `tauri-plugin-log` with `LogDir` target; "View Logs" button in Settings
+- **Rust integration tests** — port forward lifecycle, connection crypto roundtrip, wrong-password import (4 tests)
+- **Frontend unit tests** — `commandStore` (8 tests), `connectionStore` (11 tests), Terminal history navigation (8 tests)
+- **Playwright E2E extension** — connection form dialog, sidebar navigation, command palette
+- **Tauri release CI** — `.github/workflows/release.yml` with Windows (required) + macOS/Linux (continue-on-error) matrix
+
+### Changed
+- **PortForwardManager** — fixed use-of-moved-value errors in `start_local`/`start_dynamic` inner spawn tasks
+- **error_event.rs** — removed broken `emit_error_from_manager` generic; fixed `timestamp` u128→u64 type mismatch
+- **App.tsx** — added `ssh://error` event listener with toast display
+- **Settings page** — added "日志" section with "查看日志目录" button
+
+### Fixed
+- S0: `emit_error_from_manager` generic constraint caused 10 compilation errors
+- S0: `port_forward.rs` `start_local`/`start_dynamic` moved `rule_id`/`sid` into outer spawn then reused in inner spawn
+- S0: `error_event.rs` `timestamp` field type mismatch (u128 vs u64)
+
+## [0.5.0] - 2026-06-18
+
 ### Added
 - **Global command palette** (Cmd/Ctrl+K) — navigate pages, sessions, history
 - **SQL saved queries** — bookmark frequently-used queries per connection

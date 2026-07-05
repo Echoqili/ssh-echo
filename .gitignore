@@ -24,6 +24,8 @@ src-tauri/target/
 *.swp
 *.swo
 .DS_Store
+.trae/
+.workbuddy/
 
 # Build outputs
 release/
