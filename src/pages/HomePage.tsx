@@ -347,7 +347,7 @@ export function HomePage() {
         <section className="space-y-3 pt-6 text-center">
           <div className="mx-auto inline-flex items-center gap-2 rounded-full border bg-card px-3 py-1 text-xs text-muted-foreground">
             <Sparkles className="h-3 w-3" />
-            <span>SSH ECHO v0.1.0 · MIT License</span>
+            <span>SSH ECHO v{import.meta.env.VITE_APP_VERSION} · MIT License</span>
           </div>
           <h1 className="bg-gradient-to-br from-foreground to-muted-foreground bg-clip-text text-5xl font-bold tracking-tight text-transparent">
             {t("home.title")}

@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "sshlicco",
+        "title": "SSH ECHO",
         "width": 1400,
         "height": 900,
         "minWidth": 1024,
@@ -44,10 +44,10 @@
     ],
     "category": "DeveloperTool",
     "shortDescription": "Lightweight SSH desktop client",
-    "longDescription": "sshlicco is a lightweight, secure, zero-dependency cross-platform SSH desktop client with multi-tab terminals, SFTP file management, and database connections.",
+    "longDescription": "SSH ECHO is a lightweight, secure, zero-dependency cross-platform SSH desktop client with multi-tab terminals, SFTP file management, and database connections.",
     "publisher": "Echoqili",
     "copyright": "Copyright © 2026 Echoqili",
-    "homepage": "https://github.com/Echoqili/sshlicco",
+    "homepage": "https://github.com/Echoqili/ssh-echo",
     "resources": [],
     "externalBin": [],
     "macOS": {

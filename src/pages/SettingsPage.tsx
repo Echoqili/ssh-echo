@@ -133,7 +133,7 @@ export function SettingsPage() {
               <div className="space-y-2 text-sm">
                 <Row label="密码加密" value="AES-256-GCM" />
                 <Row label="密钥派生" value="Argon2id" />
-                <Row label="本地存储" value="~/.local/share/sshlicco/" />
+                <Row label="本地存储" value="~/.local/share/ssh-echo/" />
                 <Row label="系统密钥库" value="已启用" success />
               </div>
             </Section>

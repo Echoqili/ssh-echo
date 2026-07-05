@@ -36,7 +36,7 @@ export function StatusBar() {
         <span aria-label={`当前时间 ${now.toLocaleTimeString()}`}>
           {now.toLocaleTimeString()}
         </span>
-        <span>SSH ECHO v0.1.0</span>
+        <span>SSH ECHO v{import.meta.env.VITE_APP_VERSION}</span>
       </div>
     </footer>
   );

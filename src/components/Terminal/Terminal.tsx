@@ -142,7 +142,7 @@ export function Terminal({
     term.writeln("\x1b[1;36m  ___) |  _  | |_| | |__| |_| |___) |\x1b[0m");
     term.writeln("\x1b[1;36m |____/|_| |_|\\____|_____\\___/|____/ \x1b[0m");
     term.writeln("");
-    term.writeln("\x1b[90m  Lightweight SSH Desktop Client  v0.1.0\x1b[0m");
+    term.writeln(`\x1b[90m  Lightweight SSH Desktop Client  v${import.meta.env.VITE_APP_VERSION}\x1b[0m`);
     term.writeln(
       "\x1b[90m  Zero OpenSSL · Zero Telemetry · MIT License\x1b[0m",
     );

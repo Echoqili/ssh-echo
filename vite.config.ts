@@ -1,11 +1,18 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import path from "node:path";
+import { readFileSync } from "node:fs";
+
+const packageJson = JSON.parse(readFileSync("./package.json", "utf-8"));
 
 // Tauri 推荐的 Vite 配置
 // https://tauri.app/v1/guides/getting-started/setup/vite/
 export default defineConfig({
   plugins: [react()],
+
+  define: {
+    "import.meta.env.VITE_APP_VERSION": JSON.stringify(packageJson.version),
+  },
 
   // 防止 Vite 在文件变更时清除终端屏幕
   clearScreen: false,
