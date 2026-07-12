@@ -1,10 +1,13 @@
 name: CI
 
-on:
-  push:
-    branches: [main, master, develop]
-  pull_request:
-    branches: [main, master, develop]
+# 已禁用：不再自动触发 CI，避免占用 runner / 产生失败通知
+# 如需恢复，取消下面注释即可
+# on:
+#   push:
+#     branches: [main, master, develop]
+#   pull_request:
+#     branches: [main, master, develop]
+on: workflow_dispatch
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

@@ -1,10 +1,13 @@
 name: Release
 
-on:
-  push:
-    tags:
-      - "v*"
-  workflow_dispatch:
+# 已禁用：不再自动触发 Release 构建
+# 如需恢复，取消下面注释即可
+# on:
+#   push:
+#     tags:
+#       - "v*"
+#   workflow_dispatch:
+on: workflow_dispatch
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
