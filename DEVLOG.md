@@ -848,3 +848,55 @@ openspec/
 ### 18.2 提交记录
 
 - `docs: add user manual for v1.1.4`
+
+---
+
+## 19. 修复新建 SSH 连接导致应用卡死 (2026-07-19) ✅
+
+> 目标：解决点击"新建连接 → 连接"后应用直接卡死/崩溃的问题。
+
+### 19.1 问题现象
+
+用户在新建连接弹窗填写：
+- 连接名：`VM-130`
+- 主机：`192.168.58.130`
+- 端口：`22`
+- 用户名：`root`
+- 认证方式：密码
+
+点击 **连接** 后，应用窗口直接无响应（卡死）。
+
+### 19.2 根因分析
+
+通过查看日志：`%LOCALAPPDATA%/io.github.echoqili.ssh-echo/logs/SSH ECHO.log`
+
+关键日志：
+```text
+[2026-07-19][15:20:09][ssh_echo_lib::ssh::client][INFO] 🔌 Connecting to root@192.168.58.130:22
+[2026-07-19][15:20:30][ssh_echo_lib::ssh::client][WARN] ⚠️  Connection failed (attempt 1): ... (os error 10060). Retrying in 2000ms...
+[2026-07-19][15:20:32][ssh_echo_lib::ssh::client][INFO] 🔌 Connecting to root@192.168.58.130:22
+[2026-07-19][15:20:37][ssh_echo_lib::ssh::client][WARN] ⚠️  Connection failed (attempt 2): ... Retrying in 4000ms...
+```
+
+确认根因：后端 `ssh_connect` 使用 `tauri::async_runtime::block_on` 在 **Tauri 主线程** 上同步执行网络连接；当目标主机不可达时，每次 TCP 超时约 20 秒，叠加自动重试，导致主线程被长期阻塞，前端 UI 完全冻结。
+
+### 19.3 修复方案
+
+- 将 `src-tauri/src/ssh/mod.rs` 中的 `ssh_connect` 改为异步 Tauri command。
+- 由于 `russh` 的连接 Future 不满足 `Send`，无法直接 await，改用 `tokio::task::spawn_blocking` + 独立 `tokio::runtime` 执行连接。
+- 为 `SshState` 添加 `#[derive(Clone)]`，使其能 move 到阻塞任务中。
+- 保留 `ssh_connect` 入口/出口的插桩日志，便于后续验证。
+
+### 19.4 验证
+
+- `cargo check` ✅
+- 本地构建并安装 v1.1.5 ✅
+- 安装位置：`E:\download\SSH ECHO\`，文件版本 `1.1.5` ✅
+
+### 19.5 提交记录
+
+- `022d99c` `fix(ssh): avoid blocking Tauri main thread during ssh_connect`
+- `5e3b9bf` `fix(build): quote MSI path correctly in build-and-install.ps1`
+- `chore(v1.1.5): bump version`
+
+> Tag `v1.1.5` 已创建并推送，GitHub Release workflow 已触发。
