@@ -743,3 +743,46 @@ openspec/
 - `cargo check ✅`
 
 **提交：** `release: v1.0.0`
+
+---
+
+## 16. 功能缺口分析与 Playwright 覆盖 (2026-07-19) ✅
+
+> 目标：系统梳理当前产品中尚未完善的功能，并用 Playwright 将可自动化验证的缺口固化下来。
+
+### 16.1 新增文档
+
+- [docs/gap-analysis.md](file:///d:/pyworkplace/ssh-echo/docs/gap-analysis.md) — 完整的功能缺口清单，包含后端/前端各模块的未实现点、相关文件及验证测试。
+
+### 16.2 测试补强
+
+- [e2e/gap-analysis.spec.ts](file:///d:/pyworkplace/ssh-echo/e2e/gap-analysis.spec.ts) — 新增/修复 8 个缺口验证用例：
+  - SFTP 页面明确标示断点续传为待实现
+  - 命令面板不包含监控或 MCP 入口
+  - 侧边栏导航没有监控页入口
+  - Docker 页面在无 SSH 会话时显示空状态
+  - 数据库页取消查询按钮存在但后端仅 MySQL 实现取消
+  - 数据库连接对话框仅 MySQL 类型可选
+  - 首页展示 MCP 特性介绍但没有独立 MCP 功能页
+  - Monitor 监控模块无页面入口
+- 修复命令面板测试的时序与作用域问题（限定在 `dialog` 内检查）。
+
+### 16.3 关键发现
+
+| 模块 | 缺口 | 严重度 |
+|------|------|--------|
+| 数据库 | 仅 MySQL 可连接；查询取消仅 MySQL 实现 | 高 |
+| SFTP | 断点续传待实现 | 中 |
+| Monitor | 无 Tauri 命令、无 UI | 中 |
+| MCP | 空壳模块，无 stdio server | 中 |
+| Tunnel | 仅有数据结构，未与端口转发 UI 整合 | 中 |
+| SSH Keys | 仅有数据结构，无管理入口 | 低 |
+| 导入 | MobaXterm / WinSCP 未实现 | 低 |
+| SSH 自动补全 | 远程命令/路径同步未实现 | 低 |
+
+### 16.4 验证结果
+
+- `pnpm test:e2e` 36/36 ✅
+- `pnpm test:unit` 66/66 ✅
+- `pnpm type-check` ✅
+- `cargo check` ✅
