@@ -63,6 +63,8 @@ export function HomePage() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [connecting, setConnecting] = useState(false);
+  const [connectingId, setConnectingId] = useState<string | null>(null);
 
   // 主密码解锁
   const [masterPasswordInput, setMasterPasswordInput] = useState("");
@@ -183,7 +185,9 @@ export function HomePage() {
     }
 
     // 创建连接
+    setConnecting(true);
     try {
+      toast.info(t("home.connectingTo", { host: form.host }));
       const sessionId = await sshApi.connect(form);
       const session: Session = {
         id: sessionId,
@@ -219,11 +223,15 @@ export function HomePage() {
       navigate(`/terminal/${sessionId}`);
     } catch {
       // 错误已由底层 API 自动 toast
+    } finally {
+      setConnecting(false);
     }
   };
 
   const handleConnect = async (conn: SavedConnection) => {
+    setConnectingId(conn.id);
     try {
+      toast.info(t("home.connectingTo", { host: conn.host }));
       const sessionId = await sshApi.connect(toSshConfig(conn));
       const session: Session = {
         id: sessionId,
@@ -241,6 +249,8 @@ export function HomePage() {
       navigate(`/terminal/${sessionId}`);
     } catch {
       // 错误已由底层 API 自动 toast
+    } finally {
+      setConnectingId(null);
     }
   };
 
@@ -475,6 +485,7 @@ export function HomePage() {
                 <ConnectionCard
                   key={conn.id}
                   connection={conn}
+                  isConnecting={connectingId === conn.id}
                   onConnect={() => void handleConnect(conn)}
                   onEdit={() => openEditDialog(conn)}
                   onRemove={() => {
@@ -825,11 +836,16 @@ export function HomePage() {
               <button
                 onClick={() => void handleSaveConnection()}
                 disabled={
-                  dialog === "create" && saveConnection && !masterPasswordInput
+                  connecting ||
+                  (dialog === "create" && saveConnection && !masterPasswordInput)
                 }
                 className="inline-flex h-9 items-center rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
               >
-                {dialog === "edit" ? t("home.save") : t("home.connect")}
+                {dialog === "edit"
+                  ? t("home.save")
+                  : connecting
+                    ? t("home.connecting")
+                    : t("home.connect")}
               </button>
             </div>
           </div>
@@ -980,21 +996,24 @@ function EmptyState({ message }: { message: string }) {
  */
 function ConnectionCard({
   connection: c,
+  isConnecting,
   onConnect,
   onEdit,
   onRemove,
 }: {
   connection: SavedConnection;
+  isConnecting?: boolean;
   onConnect: () => void;
   onEdit: () => void;
   onRemove: () => void;
 }) {
   const { t } = useTranslation();
   return (
-    <div className="group rounded-lg border bg-card p-3 transition-colors hover:border-primary/50">
+    <div className={cn("group rounded-lg border bg-card p-3 transition-colors", isConnecting ? "border-primary/50" : "hover:border-primary/50")}>
       <button
         onClick={onConnect}
-        className="flex w-full items-center gap-3 text-left"
+        disabled={isConnecting}
+        className="flex w-full items-center gap-3 text-left disabled:opacity-50"
       >
         <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-muted">
           <Server className="h-4 w-4" />
@@ -1020,10 +1039,10 @@ function ConnectionCard({
       )}
       <div className="mt-2 flex items-center gap-1">
         <ActionBtn
-          icon={<TerminalIcon className="h-3 w-3" />}
-          label={t("home.connect")}
+          icon={<TerminalIcon className={cn("h-3 w-3", isConnecting && "animate-pulse")} />}
+          label={isConnecting ? t("home.connecting") : t("home.connect")}
           onClick={onConnect}
-          ariaLabel={`${t("home.connect")} ${c.name}`}
+          ariaLabel={`${isConnecting ? t("home.connecting") : t("home.connect")} ${c.name}`}
         />
         <div className="flex-1" />
         <button

@@ -900,3 +900,53 @@ openspec/
 - `chore(v1.1.5): bump version`
 
 > Tag `v1.1.5` 已创建并推送，GitHub Release workflow 已触发。
+
+---
+
+## 20. 修复 SSH 连接过程无提示 (2026-07-19) ✅
+
+> 目标：解决卡死问题修复后，点击连接时前端没有任何状态提示的问题。
+
+### 20.1 问题现象
+
+卡死修复后，用户再次测试反馈：**"现在不是卡死，但是没有提示"**。
+
+具体表现：
+- 点击"连接"按钮后，按钮文案和状态没有任何变化。
+- 如果目标主机不可达，用户在等待期间不知道应用正在尝试连接。
+- 连接失败时虽有底层错误 toast，但过程中缺少即时反馈。
+
+### 20.2 根因分析
+
+查看 `src/pages/HomePage.tsx` 发现：
+- 虽然声明了 `const [connecting, setConnecting] = useState(false)`，但 `handleSaveConnection` 和 `handleConnect` 中从未调用 `setConnecting(true)`。
+- "连接"按钮的文案始终为 `t("home.connect")`，没有根据 `connecting` 状态变化。
+- 从已保存连接卡片点击连接时，同样没有任何 loading 状态。
+
+### 20.3 修复方案
+
+- 在 `handleSaveConnection` 进入连接逻辑前调用 `setConnecting(true)`，在 `finally` 中恢复。
+- 在 `handleConnect` 中使用 `connectingId` 精确标记当前正在连接的卡片，避免全局禁用所有卡片。
+- 连接开始时通过 `toast.info(t("home.connectingTo", { host }))` 给用户明确提示。
+- 新建连接弹窗的"连接"按钮：
+  - `disabled` 状态增加 `connecting`
+  - 文案在连接中时显示 `t("home.connecting")`（"连接中..."）
+- 已保存连接卡片：
+  - 传入 `isConnecting={connectingId === conn.id}`
+  - 卡片整体高亮边框，连接按钮显示"连接中..."并带 `animate-pulse` 图标
+  - 卡片主按钮禁用，防止重复点击
+- 补充 i18n 键：
+  - `zh-CN`: `home.connecting` / `home.connectingTo`
+  - `en-US`: `home.connecting` / `home.connectingTo`
+
+### 20.4 验证
+
+- `pnpm tsc --noEmit` ✅
+- `pnpm test:unit` → 66 passed ✅
+- `pnpm test:e2e` → 36 passed ✅
+
+### 20.5 相关文件
+
+- [src/pages/HomePage.tsx](file:///d:/pyworkplace/ssh-echo/src/pages/HomePage.tsx)
+- [src/i18n/locales/zh-CN.json](file:///d:/pyworkplace/ssh-echo/src/i18n/locales/zh-CN.json)
+- [src/i18n/locales/en-US.json](file:///d:/pyworkplace/ssh-echo/src/i18n/locales/en-US.json)

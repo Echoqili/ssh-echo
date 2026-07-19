@@ -120,6 +120,8 @@
     "fillRequired": "Please fill in name, host, and username",
     "unlockFirst": "Please unlock the vault first",
     "connectionUpdated": "Connection updated",
+    "connecting": "Connecting...",
+    "connectingTo": "Connecting to {{host}}...",
     "connectedTo": "Connected to {{host}}",
     "vaultUnlocked": "Vault unlocked",
     "enterOldAndNewPassword": "Please enter old and new password",

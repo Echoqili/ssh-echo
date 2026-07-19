@@ -219,10 +219,15 @@ impl russh::client::Handler for ClientHandler {
 impl SshClient {
     /// 创建新的 SSH 客户端
     pub fn new(config: HostConfig) -> Self {
+        // 首次建立连接时不自动重试，避免用户长时间无反馈。
+        // 自动重连策略仅适用于后续断线恢复场景。
+        let mut reconnect_config = ReconnectConfig::default();
+        reconnect_config.enabled = false;
+
         Self {
             config,
             handle: None,
-            reconnect_config: ReconnectConfig::default(),
+            reconnect_config,
             reconnect_attempts: 0,
             session_id: None,
             forward_event_tx: None,
