@@ -92,3 +92,7 @@ package-lock.json
 test-results/
 e2e/screenshots/
 
+# Debugging artifacts
+.dbg/
+debug-*.md
+
