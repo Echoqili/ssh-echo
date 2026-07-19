@@ -786,3 +786,43 @@ openspec/
 - `pnpm test:unit` 66/66 ✅
 - `pnpm type-check` ✅
 - `cargo check` ✅
+
+---
+
+## 17. 打包脚本与本地安装 v1.1.4 (2026-07-19) ✅
+
+> 目标：提供一键打包/本地安装脚本，并实际安装新版本验证流程。
+
+### 17.1 新增脚本
+
+- [scripts/build-and-install.ps1](file:///d:/pyworkplace/ssh-echo/scripts/build-and-install.ps1) — Windows PowerShell 一键打包安装脚本。
+- [scripts/build-and-install.sh](file:///d:/pyworkplace/ssh-echo/scripts/build-and-install.sh) — Linux/macOS Bash 一键打包安装脚本。
+- [package.json](file:///d:/pyworkplace/ssh-echo/package.json) 新增快捷命令：
+  - `npm run build:install`（Windows）
+  - `npm run build:install:sh`（Linux/macOS）
+
+脚本功能：
+- 读取 `VERSION` 或命令行参数确定版本号
+- 调用 `scripts/sync_version.py` 同步版本（不自动提交/打 tag）
+- 可选清理历史构建产物（`-Clean` / `--clean`）
+- 可选执行单元/E2E 测试（默认执行，可跳过）
+- 执行 `npm run tauri:build` 生成发布包
+- 自动定位 MSI / DMG / AppImage / deb 安装包
+- 自动启动安装程序（Windows 使用 `msiexec /passive`）
+
+### 17.2 本地安装验证
+
+- 执行：`.\scripts\build-and-install.ps1 -Version 1.1.4 -SkipTests`
+- 构建耗时：约 4 分 23 秒
+- 生成产物：
+  - `src-tauri/target/x86_64-pc-windows-msvc/release/bundle/msi/SSH ECHO_1.1.4_x64_en-US.msi`
+  - `src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/SSH ECHO_1.1.4_x64-setup.exe`
+- 安装位置：`E:\download\SSH ECHO\`
+- 注册表确认：`DisplayVersion = 1.1.4`
+
+### 17.3 提交记录
+
+- `921b939` `feat(build): add build-and-install scripts`
+- `210a60a` `chore(v1.1.4): bump version`
+
+> 注：v1.1.4 仅作为本地测试版本 bump，尚未创建 Git tag，因此不会触发 GitHub Release。
