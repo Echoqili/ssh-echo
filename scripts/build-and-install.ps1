@@ -170,8 +170,8 @@ if ($NoInstall) {
 Write-Step "Launching installer"
 try {
     if ($platform -eq "windows") {
-        # msiexec requires a quoted path; use array form to avoid issues
-        Start-Process -FilePath "msiexec.exe" -ArgumentList "/i", "`"$($installer.FullName)`"", "/passive" -Wait
+        # Use cmd /c so spaces in the MSI path are handled correctly by msiexec.
+        Start-Process -FilePath "cmd.exe" -ArgumentList "/c", "msiexec /i `"$($installer.FullName)`" /passive /norestart" -Wait
     }
     elseif ($platform -eq "macos") {
         Start-Process -FilePath "open" -ArgumentList "`"$($installer.FullName)`"" -Wait
