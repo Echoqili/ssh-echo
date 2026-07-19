@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { useSessionStore } from "@/stores/sessionStore";
 
 /**
@@ -6,6 +7,7 @@ import { useSessionStore } from "@/stores/sessionStore";
  * 显示：活跃会话数、当前主机、加密状态、Cmd+K 提示
  */
 export function StatusBar() {
+  const { t } = useTranslation();
   const { sessions } = useSessionStore();
   const [now, setNow] = useState(new Date());
 
@@ -20,20 +22,20 @@ export function StatusBar() {
   return (
     <footer
       role="status"
-      aria-label="应用状态栏"
+      aria-label={t("statusBar.ariaLabel")}
       className="flex h-6 shrink-0 items-center justify-between border-t bg-card/50 px-3 text-xs text-muted-foreground"
     >
       <div className="flex items-center gap-3">
-        <span>🟢 {sessions.length} {sessions.length === 1 ? "session" : "sessions"}</span>
-        <span>🔐 Encrypted</span>
-        <span>📡 Zero Telemetry</span>
+        <span>{t("statusBar.sessions", { count: sessions.length })}</span>
+        <span>{t("statusBar.encrypted")}</span>
+        <span>{t("statusBar.zeroTelemetry")}</span>
       </div>
       <div className="flex items-center gap-3">
         <kbd className="rounded border bg-background px-1.5 py-0 text-[10px]">
           {isMac ? "⌘" : "Ctrl"}K
         </kbd>
-        <span>命令面板</span>
-        <span aria-label={`当前时间 ${now.toLocaleTimeString()}`}>
+        <span>{t("statusBar.commandPalette")}</span>
+        <span aria-label={t("statusBar.currentTime", { time: now.toLocaleTimeString() })}>
           {now.toLocaleTimeString()}
         </span>
         <span>SSH ECHO v{import.meta.env.VITE_APP_VERSION}</span>

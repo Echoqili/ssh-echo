@@ -20,6 +20,15 @@ import { useSessionStore } from "@/stores/sessionStore";
 import { useSnippetStore } from "@/stores/snippetStore";
 import { sshApi } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
+import { useTranslation } from "react-i18next";
+
+const KIND_KEYS: Record<PaletteItem["kind"], string> = {
+  nav: "commandPalette.kindNav",
+  action: "commandPalette.kindAction",
+  session: "commandPalette.kindSession",
+  history: "commandPalette.kindHistory",
+  snippet: "commandPalette.kindSnippet",
+};
 
 /**
  * 全局命令面板
@@ -27,6 +36,7 @@ import { cn } from "@/lib/utils";
  * - 跨页面导航 + 命令历史 + 会话快速启动
  */
 export function GlobalCommandPalette() {
+  const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
@@ -61,15 +71,15 @@ export function GlobalCommandPalette() {
   /** 候选项：导航 + 历史 + 会话 */
   const items = useMemo(() => {
     const navs: PaletteItem[] = [
-      { id: "nav:home", kind: "nav", label: "首页", sub: "/", icon: <Home className="h-4 w-4" />, action: () => navigate("/") },
-      { id: "nav:terminal", kind: "nav", label: "终端", sub: "/terminal", icon: <Terminal className="h-4 w-4" />, action: () => navigate("/terminal") },
-      { id: "nav:sftp", kind: "nav", label: "SFTP", sub: "/sftp", icon: <FolderOpen className="h-4 w-4" />, action: () => navigate("/sftp") },
-      { id: "nav:database", kind: "nav", label: "数据库", sub: "/database", icon: <Database className="h-4 w-4" />, action: () => navigate("/database") },
-      { id: "nav:docker", kind: "nav", label: "容器", sub: "/docker", icon: <Container className="h-4 w-4" />, action: () => navigate("/docker") },
-      { id: "nav:forward", kind: "nav", label: "端口转发", sub: "/forward", icon: <Network className="h-4 w-4" />, action: () => navigate("/forward") },
-      { id: "nav:audit", kind: "nav", label: "审计", sub: "/audit", icon: <ShieldCheck className="h-4 w-4" />, action: () => navigate("/audit") },
-      { id: "nav:settings", kind: "nav", label: "设置", sub: "/settings", icon: <Settings className="h-4 w-4" />, action: () => navigate("/settings") },
-      { id: "nav:new", kind: "action", label: "新建 SSH 连接", icon: <Plus className="h-4 w-4" />, action: () => navigate("/") },
+      { id: "nav:home", kind: "nav", label: t("nav.home"), sub: "/", icon: <Home className="h-4 w-4" />, action: () => navigate("/") },
+      { id: "nav:terminal", kind: "nav", label: t("nav.terminal"), sub: "/terminal", icon: <Terminal className="h-4 w-4" />, action: () => navigate("/terminal") },
+      { id: "nav:sftp", kind: "nav", label: t("nav.sftp"), sub: "/sftp", icon: <FolderOpen className="h-4 w-4" />, action: () => navigate("/sftp") },
+      { id: "nav:database", kind: "nav", label: t("nav.database"), sub: "/database", icon: <Database className="h-4 w-4" />, action: () => navigate("/database") },
+      { id: "nav:docker", kind: "nav", label: t("nav.docker"), sub: "/docker", icon: <Container className="h-4 w-4" />, action: () => navigate("/docker") },
+      { id: "nav:forward", kind: "nav", label: t("nav.forward"), sub: "/forward", icon: <Network className="h-4 w-4" />, action: () => navigate("/forward") },
+      { id: "nav:audit", kind: "nav", label: t("nav.audit"), sub: "/audit", icon: <ShieldCheck className="h-4 w-4" />, action: () => navigate("/audit") },
+      { id: "nav:settings", kind: "nav", label: t("nav.settings"), sub: "/settings", icon: <Settings className="h-4 w-4" />, action: () => navigate("/settings") },
+      { id: "nav:new", kind: "action", label: t("commandPalette.newConnection"), icon: <Plus className="h-4 w-4" />, action: () => navigate("/") },
     ];
 
     const sessionItems: PaletteItem[] = sessions.map((s) => ({
@@ -88,7 +98,7 @@ export function GlobalCommandPalette() {
       id: `hist:${i}:${h.text}`,
       kind: "history",
       label: h.text,
-      sub: h.source === "history" ? "历史命令" : h.source,
+      sub: h.source === "history" ? t("commandPalette.historyCommand") : h.source,
       icon: <History className="h-4 w-4 text-muted-foreground" />,
       action: () => {
         addToHistory(h.text);
@@ -122,7 +132,7 @@ export function GlobalCommandPalette() {
       ...snippetItems.filter(filter),
       ...historyItems.filter(filter),
     ];
-  }, [query, history, sessions, snippets, activeSessionId, navigate, searchHistory, addToHistory]);
+  }, [query, history, sessions, snippets, activeSessionId, navigate, searchHistory, addToHistory, t]);
 
   // 选中项变化时滚动
   useEffect(() => {
@@ -144,7 +154,7 @@ export function GlobalCommandPalette() {
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="命令面板"
+        aria-label={t("commandPalette.title")}
         className="w-full max-w-2xl overflow-hidden rounded-lg border bg-card shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
@@ -169,7 +179,7 @@ export function GlobalCommandPalette() {
                 if (items[index]) select(items[index]);
               }
             }}
-            placeholder="搜索页面、会话、命令… (Esc 关闭)"
+            placeholder={t("commandPalette.placeholder")}
             className="flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
           />
           <kbd className="rounded border bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
@@ -179,7 +189,7 @@ export function GlobalCommandPalette() {
         <div className="max-h-[50vh] overflow-y-auto">
           {items.length === 0 ? (
             <div className="p-6 text-center text-sm text-muted-foreground">
-              未匹配到「{query}」
+              {t("commandPalette.noMatches", { query })}
             </div>
           ) : (
             <div className="py-1">
@@ -205,7 +215,7 @@ export function GlobalCommandPalette() {
                     )}
                   </div>
                   <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                    {it.kind}
+                    {t(KIND_KEYS[it.kind])}
                   </span>
                 </button>
               ))}
@@ -214,10 +224,10 @@ export function GlobalCommandPalette() {
         </div>
         <div className="flex items-center justify-between border-t bg-card/30 px-3 py-1.5 text-[10px] text-muted-foreground">
           <div className="flex items-center gap-2">
-            <kbd className="rounded border bg-background px-1">↑↓</kbd> 选择
-            <kbd className="rounded border bg-background px-1">↵</kbd> 打开
+            <kbd className="rounded border bg-background px-1">↑↓</kbd> {t("commandPalette.select")}
+            <kbd className="rounded border bg-background px-1">↵</kbd> {t("commandPalette.open")}
           </div>
-          <div>{items.length} 项</div>
+          <div>{t("commandPalette.count", { count: items.length })}</div>
         </div>
       </div>
     </div>

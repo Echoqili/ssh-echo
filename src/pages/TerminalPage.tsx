@@ -15,6 +15,7 @@ import {
   Hash,
   Trash2,
 } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import { Terminal } from "@/components/Terminal/Terminal";
 import { useSessionStore } from "@/stores/sessionStore";
 import { useCommandStore } from "@/stores/commandStore";
@@ -44,6 +45,7 @@ export function TerminalPage() {
   const { sessions, removeSession, updateStatus, setActive } = useSessionStore();
   const { addToHistory } = useCommandStore();
   const { snippets, add, remove } = useSnippetStore();
+  const { t } = useTranslation();
 
   // 多标签状态 - 每个标签是一个 sessionId
   const [tabs, setTabs] = useState<string[]>([]);
@@ -84,7 +86,7 @@ export function TerminalPage() {
 
     listen<{ sessionId: string; code: number }>("ssh://closed", (event) => {
       updateStatus(event.payload.sessionId, "disconnected");
-      toast.info(`连接已断开 (code: ${event.payload.code})`);
+      toast.info(t("terminal.disconnected", { code: event.payload.code }));
     }).then((cleanup) => {
       if (disposed) cleanup();
       else unlisten = cleanup;
@@ -94,7 +96,7 @@ export function TerminalPage() {
       disposed = true;
       unlisten?.();
     };
-  }, [updateStatus]);
+  }, [updateStatus, t]);
 
   useEffect(() => {
     if (!activeTab) {
@@ -148,14 +150,14 @@ export function TerminalPage() {
       if (recordingActive) {
         const recording = await sshApi.recordingStop(activeTab);
         setRecordingActive(false);
-        toast.success(`录制已保存: ${recording.id.slice(0, 8)}`);
+        toast.success(t("terminal.recordingSaved", { id: recording.id.slice(0, 8) }));
       } else {
         await sshApi.recordingStart(activeTab);
         setRecordingActive(true);
-        toast.success("录制已开始");
+        toast.success(t("terminal.recordingStarted"));
       }
     } catch (e) {
-      toast.error(`录制操作失败: ${e}`);
+      toast.error(t("terminal.recordingFailed", { error: String(e) }));
     } finally {
       setRecordingBusy(false);
     }
@@ -177,7 +179,7 @@ export function TerminalPage() {
         <button
           onClick={() => navigate("/")}
           className="flex h-9 w-9 items-center justify-center text-muted-foreground transition-colors hover:bg-accent"
-          title="返回首页"
+          title={t("terminal.backHome")}
         >
           <ArrowLeft className="h-4 w-4" />
         </button>
@@ -185,7 +187,7 @@ export function TerminalPage() {
           {tabs.length === 0 ? (
             <div className="flex h-9 items-center px-3 text-xs text-muted-foreground">
               <TerminalIcon className="mr-1.5 h-3.5 w-3.5" />
-              暂无活跃终端
+              {t("terminal.empty")}
             </div>
           ) : (
             tabs.map((id) => {
@@ -229,14 +231,14 @@ export function TerminalPage() {
           <button
             onClick={() => setSearchOpen((v) => !v)}
             className="flex h-7 w-7 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent"
-            title="搜索 (Ctrl+Shift+F)"
+            title={t("terminal.searchTitle")}
           >
             <Search className="h-3.5 w-3.5" />
           </button>
           <button
             onClick={() => setPaletteOpen((v) => !v)}
             className="flex h-7 w-7 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent"
-            title="命令面板 (Ctrl+K)"
+            title={t("terminal.commandPaletteTitle")}
           >
             <Sparkles className="h-3.5 w-3.5" />
           </button>
@@ -247,7 +249,7 @@ export function TerminalPage() {
               "flex h-7 w-7 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent disabled:opacity-50",
               recordingActive && "text-red-500 hover:text-red-500",
             )}
-            title={recordingActive ? "停止录制" : "开始录制"}
+            title={recordingActive ? t("terminal.stopRecording") : t("terminal.startRecording")}
           >
             {recordingActive ? (
               <Square className="h-3.5 w-3.5 fill-current" />
@@ -261,14 +263,14 @@ export function TerminalPage() {
               "flex h-7 w-7 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent",
               snippetOpen && "bg-accent text-accent-foreground",
             )}
-            title="快捷命令"
+            title={t("terminal.snippets")}
           >
             <Hash className="h-3.5 w-3.5" />
           </button>
           <button
             onClick={newTab}
             className="flex h-7 w-7 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent"
-            title="新建连接"
+            title={t("terminal.newConnection")}
           >
             <Plus className="h-3.5 w-3.5" />
           </button>
@@ -279,23 +281,23 @@ export function TerminalPage() {
       {snippetOpen && (
         <div className="absolute right-2 top-[2.75rem] z-50 w-72 rounded-md border bg-card p-2 shadow-lg">
           <div className="mb-2 flex items-center justify-between">
-            <span className="text-xs font-medium">快捷命令</span>
+            <span className="text-xs font-medium">{t("terminal.snippets")}</span>
           </div>
           <div className="mb-2 space-y-1">
             <input
-              placeholder="名称"
+              placeholder={t("terminal.snippetName")}
               value={snippetForm.name}
               onChange={(e) => setSnippetForm({ ...snippetForm, name: e.target.value })}
               className="w-full rounded border bg-transparent px-2 py-1 text-xs outline-none focus:border-primary"
             />
             <input
-              placeholder="命令"
+              placeholder={t("terminal.snippetCommand")}
               value={snippetForm.command}
               onChange={(e) => setSnippetForm({ ...snippetForm, command: e.target.value })}
               className="w-full rounded border bg-transparent px-2 py-1 text-xs outline-none focus:border-primary"
             />
             <input
-              placeholder="标签，用逗号分隔"
+              placeholder={t("terminal.snippetTags")}
               value={snippetForm.tags}
               onChange={(e) => setSnippetForm({ ...snippetForm, tags: e.target.value })}
               className="w-full rounded border bg-transparent px-2 py-1 text-xs outline-none focus:border-primary"
@@ -309,17 +311,17 @@ export function TerminalPage() {
                   tags: snippetForm.tags.split(",").map((t) => t.trim()).filter(Boolean),
                 });
                 setSnippetForm({ name: "", command: "", tags: "" });
-                toast.success("已保存快捷命令");
+                toast.success(t("terminal.snippetSaved"));
               }}
               disabled={!snippetForm.name || !snippetForm.command}
               className="w-full rounded bg-primary py-1 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
             >
-              添加
+              {t("terminal.snippetAdd")}
             </button>
           </div>
           <div className="max-h-60 overflow-auto">
             {snippets.length === 0 ? (
-              <div className="py-2 text-center text-xs text-muted-foreground">暂无快捷命令</div>
+              <div className="py-2 text-center text-xs text-muted-foreground">{t("terminal.noSnippets")}</div>
             ) : (
               snippets.map((s) => (
                 <div
@@ -332,7 +334,7 @@ export function TerminalPage() {
                         sshApi.writeShell(activeTab, s.command + "\r");
                         setSnippetOpen(false);
                       } else {
-                        toast.error("请先打开终端会话");
+                        toast.error(t("terminal.openTerminalFirst"));
                       }
                     }}
                     className="min-w-0 flex-1 text-left text-xs"
@@ -344,7 +346,7 @@ export function TerminalPage() {
                   <button
                     onClick={() => remove(s.id)}
                     className="rounded p-1 text-muted-foreground opacity-0 hover:text-red-600 group-hover:opacity-100"
-                    title="删除"
+                    title={t("common.delete")}
                   >
                     <Trash2 className="h-3 w-3" />
                   </button>
@@ -435,15 +437,16 @@ export function TerminalPage() {
 }
 
 function EmptyTerminal({ onNew: _onNew }: { onNew: () => void }) {
+  const { t } = useTranslation();
   return (
     <div className="flex h-full flex-col items-center justify-center gap-3 text-muted-foreground">
       <TerminalIcon className="h-12 w-12 opacity-30" />
-      <p className="text-sm">没有活跃的终端会话</p>
+      <p className="text-sm">{t("terminal.noActive")}</p>
       <Link
         to="/"
         className="inline-flex h-8 items-center rounded-md border px-3 text-xs transition-colors hover:bg-accent"
       >
-        <Plus className="mr-1 h-3 w-3" /> 新建连接
+        <Plus className="mr-1 h-3 w-3" /> {t("terminal.newConnectionBtn")}
       </Link>
     </div>
   );
@@ -457,6 +460,7 @@ function SearchBar({
   termRef?: (data: string) => void;
 }) {
   const [query, setQuery] = useState("");
+  const { t } = useTranslation();
   return (
     <div className="flex h-9 shrink-0 items-center gap-2 border-b bg-card/80 px-3">
       <Search className="h-3.5 w-3.5 text-muted-foreground" />
@@ -467,7 +471,7 @@ function SearchBar({
         onKeyDown={(e) => {
           if (e.key === "Escape") onClose();
         }}
-        placeholder="搜索终端内容..."
+        placeholder={t("terminal.searchPlaceholder")}
         className="flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
       />
       <button
@@ -492,6 +496,7 @@ function CommandPalette({
   onSelect: (text: string) => void;
 }) {
   const { searchHistory } = useCommandStore();
+  const { t } = useTranslation();
   const results = searchHistory(query, 10);
   const [sel, setSel] = useState(0);
 
@@ -516,14 +521,14 @@ function CommandPalette({
               onQueryChange(e.target.value);
               setSel(0);
             }}
-            placeholder="输入命令关键词..."
+            placeholder={t("terminal.commandPalettePlaceholder")}
             className="flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
           />
         </div>
         <div className="max-h-72 overflow-y-auto">
           {results.length === 0 ? (
             <div className="p-4 text-center text-sm text-muted-foreground">
-              无匹配历史
+              {t("terminal.noHistoryMatches")}
             </div>
           ) : (
             results.map((r, i) => (

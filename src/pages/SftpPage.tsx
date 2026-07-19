@@ -77,7 +77,7 @@ export function SftpPage() {
           message.toLowerCase().includes("session not found") ||
           message.toLowerCase().includes("ssh")
         ) {
-          toast.error("SSH 会话已断开，请重新连接");
+          toast.error(t("sftp.sessionDisconnected"));
         }
         // 其他错误已由底层 API 自动 toast
         setEntries([]);
@@ -126,7 +126,7 @@ export function SftpPage() {
     if (!sessionId || entry.isDir) return;
 
     if (entry.size > MAX_EDIT_SIZE) {
-      toast.error("文件超过 1 MB，请先下载后使用本地编辑器处理");
+      toast.error(t("sftp.fileTooLarge"));
       return;
     }
 
@@ -142,14 +142,14 @@ export function SftpPage() {
       );
 
       if (text.includes("\u0000")) {
-        throw new Error("检测到二进制内容");
+        throw new Error(t("sftp.binaryContent"));
       }
 
       setEditorContent(text);
       setEditorOriginalContent(text);
     } catch (error) {
       setEditorEntry(null);
-      toast.error(`无法作为文本打开: ${String(error)}`);
+      toast.error(t("sftp.openFailed", { error: String(error) }));
     } finally {
       setEditorLoading(false);
     }
@@ -166,8 +166,8 @@ export function SftpPage() {
   const handleDelete = async () => {
     if (!selectedEntry || !sessionId) return;
 
-    const kind = selectedEntry.isDir ? "目录" : "文件";
-    if (!window.confirm(`确认删除${kind} ${selectedEntry.name}？`)) return;
+    const kind = selectedEntry.isDir ? t("common.directory") : t("common.file");
+    if (!window.confirm(t("sftp.deleteConfirm", { kind, name: selectedEntry.name }))) return;
 
     try {
       if (selectedEntry.isDir) {
@@ -175,7 +175,7 @@ export function SftpPage() {
       } else {
         await sftpApi.removeFile(sessionId, selectedEntry.path);
       }
-      toast.success("已删除");
+      toast.success(t("sftp.deleted"));
       await loadDir(path);
     } catch {
       // 错误已由底层 API 自动 toast
@@ -185,12 +185,12 @@ export function SftpPage() {
   const handleMkdir = async () => {
     if (!sessionId) return;
 
-    const name = window.prompt("新目录名:");
+    const name = window.prompt(t("sftp.newDirName"));
     if (!name) return;
 
     try {
       await sftpApi.createDir(sessionId, joinRemotePath(path, name));
-      toast.success(`已创建 ${name}`);
+      toast.success(t("sftp.created", { name }));
       await loadDir(path);
     } catch {
       // 错误已由底层 API 自动 toast
@@ -215,7 +215,7 @@ export function SftpPage() {
           Array.from(bytes),
         );
       }
-      toast.success(`已上传 ${fileList.length} 个文件`);
+      toast.success(t("sftp.uploaded", { count: fileList.length }));
       await loadDir(path);
     } catch {
       // 错误已由底层 API 自动 toast
@@ -262,7 +262,7 @@ export function SftpPage() {
     try {
       const newPath = joinRemotePath(path, newName);
       await sftpApi.rename(sessionId, selectedEntry.path, newPath);
-      toast.success("已重命名");
+      toast.success(t("sftp.renamed"));
       await loadDir(path);
     } catch {
       // 错误已由底层 API 自动 toast
@@ -280,7 +280,7 @@ export function SftpPage() {
     const permissions = parseInt(value, 8);
     try {
       await sftpApi.setPermissions(sessionId, selectedEntry.path, permissions);
-      toast.success("权限已更新");
+      toast.success(t("sftp.permissionsUpdated"));
       await loadDir(path);
     } catch {
       // 错误已由底层 API 自动 toast
@@ -291,7 +291,7 @@ export function SftpPage() {
     if (!sessionId || !selectedEntry || selectedEntry.isDir) return;
 
     const target = await save({
-      title: `下载 ${selectedEntry.name}`,
+      title: t("sftp.downloadTitle", { name: selectedEntry.name }),
       defaultPath: selectedEntry.name,
     });
     if (!target) return;
@@ -300,16 +300,16 @@ export function SftpPage() {
     try {
       const bytes = await sftpApi.readFile(sessionId, selectedEntry.path);
       await writeFile(target, new Uint8Array(bytes));
-      toast.success(`已下载 ${selectedEntry.name}`);
+      toast.success(t("sftp.downloaded", { name: selectedEntry.name }));
     } catch (error) {
-      toast.error(`下载失败: ${String(error)}`);
+      toast.error(t("sftp.downloadFailed", { error: String(error) }));
     } finally {
       setTransferring(false);
     }
   };
 
   const handleCloseEditor = () => {
-    if (editorDirty && !window.confirm("放弃未保存的修改？")) return;
+    if (editorDirty && !window.confirm(t("sftp.discardChanges"))) return;
     setEditorEntry(null);
     setEditorContent("");
     setEditorOriginalContent("");
@@ -323,10 +323,10 @@ export function SftpPage() {
       const bytes = new TextEncoder().encode(editorContent);
       await sftpApi.writeFile(sessionId, editorEntry.path, Array.from(bytes));
       setEditorOriginalContent(editorContent);
-      toast.success(`已保存 ${editorEntry.name}`);
+      toast.success(t("sftp.saved", { name: editorEntry.name }));
       await loadDir(path);
     } catch (error) {
-      toast.error(`保存失败: ${String(error)}`);
+      toast.error(t("sftp.saveFailed", { error: String(error) }));
     } finally {
       setEditorSaving(false);
     }
@@ -366,7 +366,7 @@ export function SftpPage() {
         <Link
           to="/"
           className="flex h-7 w-7 items-center justify-center rounded text-muted-foreground hover:bg-accent"
-          title="返回"
+          title={t("common.back")}
         >
           <ArrowLeft className="h-4 w-4" />
         </Link>
@@ -374,7 +374,7 @@ export function SftpPage() {
           onClick={() => setPath("/")}
           disabled={!sessionId}
           className="flex h-7 w-7 items-center justify-center rounded text-muted-foreground hover:bg-accent disabled:opacity-40"
-          title="根目录"
+          title={t("sftp.root")}
         >
           <Home className="h-3.5 w-3.5" />
         </button>
@@ -382,7 +382,7 @@ export function SftpPage() {
           onClick={goUp}
           disabled={!sessionId || path === "/"}
           className="flex h-7 w-7 items-center justify-center rounded text-muted-foreground hover:bg-accent disabled:opacity-40"
-          title="上一层"
+          title={t("sftp.up")}
         >
           <ChevronUp className="h-3.5 w-3.5" />
         </button>
@@ -390,7 +390,7 @@ export function SftpPage() {
           onClick={() => void loadDir(path)}
           disabled={!sessionId || loading}
           className="flex h-7 w-7 items-center justify-center rounded text-muted-foreground hover:bg-accent disabled:opacity-40"
-          title="刷新"
+          title={t("common.refresh")}
         >
           {loading ? (
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -435,7 +435,7 @@ export function SftpPage() {
             onClick={handleMkdir}
             disabled={!sessionId}
             className="flex h-7 items-center gap-1 rounded border bg-background px-2 text-xs hover:bg-accent disabled:opacity-40"
-            title="新建目录"
+            title={t("sftp.newFolder")}
           >
             <FolderPlus className="h-3 w-3" />
           </button>
@@ -443,7 +443,7 @@ export function SftpPage() {
             onClick={() => void handleDelete()}
             disabled={!selectedEntry || !sessionId}
             className="flex h-7 items-center gap-1 rounded border bg-background px-2 text-xs text-muted-foreground hover:bg-destructive/20 hover:text-destructive disabled:opacity-40"
-            title="删除选中项"
+            title={t("sftp.deleteSelected")}
           >
             <Trash2 className="h-3 w-3" />
           </button>
@@ -462,19 +462,19 @@ export function SftpPage() {
             }
             disabled={!selectedEntry || selectedEntry.isDir || !sessionId}
             className="flex h-7 items-center gap-1 rounded border bg-background px-2 text-xs hover:bg-accent disabled:opacity-40"
-            title="编辑选中文件"
+            title={t("sftp.editSelected")}
           >
             <FileText className="h-3 w-3" />
-            编辑
+            {t("common.edit")}
           </button>
           <button
             onClick={handleUpload}
             disabled={!sessionId || transferring}
             className="flex h-7 items-center gap-1 rounded border bg-background px-2 text-xs hover:bg-accent disabled:opacity-40"
-            title="上传文件"
+            title={t("sftp.uploadFile")}
           >
             <Upload className="h-3 w-3" />
-            上传
+            {t("sftp.upload")}
           </button>
           <button
             onClick={() => void handleDownload()}
@@ -485,10 +485,10 @@ export function SftpPage() {
               transferring
             }
             className="flex h-7 items-center gap-1 rounded border bg-background px-2 text-xs hover:bg-accent disabled:opacity-40"
-            title="下载选中文件"
+            title={t("sftp.downloadSelected")}
           >
             <Download className="h-3 w-3" />
-            下载
+            {t("sftp.download")}
           </button>
         </div>
       </div>
@@ -513,40 +513,40 @@ export function SftpPage() {
           )}
           {session ? (
             <div className="border-b bg-card/30 px-3 py-1.5 text-xs text-muted-foreground">
-              远程: {session.username}@{session.host}:{session.port}
+              {t("sftp.remote", { user: session.username, host: session.host, port: session.port })}
             </div>
           ) : (
             <div className="p-2 text-xs text-muted-foreground">
-              未选择会话{" "}
+              {t("sftp.noSession")}{" "}
               <Link to="/" className="text-primary underline">
-                新建连接
+                {t("sftp.createConnection")}
               </Link>
             </div>
           )}
 
           {!sessionId ? (
             <div className="px-2 py-8 text-center text-xs text-muted-foreground">
-              请先在首页建立 SSH 会话，再通过 SFTP 按钮进入
+              {t("sftp.emptyHint")}
             </div>
           ) : loading && entries.length === 0 ? (
             <div className="flex items-center justify-center gap-2 py-8 text-xs text-muted-foreground">
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              加载中...
+              {t("common.loading")}
             </div>
           ) : entries.length === 0 ? (
             <div className="px-2 py-8 text-center text-xs text-muted-foreground">
-              空目录
+              {t("sftp.emptyDir")}
             </div>
           ) : (
             <table className="w-full table-fixed text-sm">
               <thead>
                 <tr className="sticky top-0 border-b bg-card/80 text-left text-xs text-muted-foreground backdrop-blur">
-                  <th className="px-3 py-2 font-medium">名称</th>
+                  <th className="px-3 py-2 font-medium">{t("common.name")}</th>
                   <th className="w-24 px-3 py-2 text-right font-medium">
-                    大小
+                    {t("common.size")}
                   </th>
-                  <th className="w-32 px-3 py-2 font-medium">修改时间</th>
-                  <th className="w-20 px-3 py-2 font-medium">权限</th>
+                  <th className="w-32 px-3 py-2 font-medium">{t("sftp.modified")}</th>
+                  <th className="w-20 px-3 py-2 font-medium">{t("sftp.permissions")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -592,35 +592,35 @@ export function SftpPage() {
 
         <div className="w-64 shrink-0 overflow-y-auto border-l bg-card/30 p-4 text-sm">
           <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-            详情
+            {t("sftp.details")}
           </h3>
           {selectedEntry ? (
             <>
               <dl className="space-y-2">
                 <div>
-                  <dt className="text-xs text-muted-foreground">名称</dt>
+                  <dt className="text-xs text-muted-foreground">{t("common.name")}</dt>
                   <dd className="truncate font-mono text-xs">
                     {selectedEntry.name}
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-xs text-muted-foreground">类型</dt>
-                  <dd>{selectedEntry.isDir ? "目录" : "文件"}</dd>
+                  <dt className="text-xs text-muted-foreground">{t("common.type")}</dt>
+                  <dd>{selectedEntry.isDir ? t("common.directory") : t("common.file")}</dd>
                 </div>
                 <div>
-                  <dt className="text-xs text-muted-foreground">完整路径</dt>
+                  <dt className="text-xs text-muted-foreground">{t("sftp.fullPath")}</dt>
                   <dd className="break-all font-mono text-xs">
                     {selectedEntry.path}
                   </dd>
                 </div>
                 {!selectedEntry.isDir && (
                   <div>
-                    <dt className="text-xs text-muted-foreground">大小</dt>
+                    <dt className="text-xs text-muted-foreground">{t("common.size")}</dt>
                     <dd>{formatBytes(selectedEntry.size)}</dd>
                   </div>
                 )}
                 <div>
-                  <dt className="text-xs text-muted-foreground">修改时间</dt>
+                  <dt className="text-xs text-muted-foreground">{t("sftp.modified")}</dt>
                   <dd className="font-mono text-xs">
                     {formatMtime(selectedEntry.modified, true)}
                   </dd>
@@ -653,32 +653,32 @@ export function SftpPage() {
                   className="mt-3 flex h-7 w-full items-center justify-center gap-1 rounded border bg-background px-2 text-xs hover:bg-accent"
                 >
                   <FileText className="h-3 w-3" />
-                  编辑
+                  {t("common.edit")}
                 </button>
               )}
             </>
           ) : (
-            <p className="text-xs text-muted-foreground">未选择文件</p>
+            <p className="text-xs text-muted-foreground">{t("sftp.noFileSelected")}</p>
           )}
 
           <h3 className="mb-2 mt-6 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-            已实现
+            {t("sftp.implemented")}
           </h3>
           <ul className="space-y-1 text-xs text-muted-foreground">
-            <li>浏览目录</li>
-            <li>新建 / 删除目录</li>
-            <li>上传 / 下载文件</li>
-            <li>删除文件</li>
-            <li>远程文本编辑</li>
-            <li>拖放上传</li>
-            <li>重命名</li>
-            <li>权限修改</li>
+            <li>{t("sftp.feature.browseDir")}</li>
+            <li>{t("sftp.feature.createDeleteDir")}</li>
+            <li>{t("sftp.feature.uploadDownload")}</li>
+            <li>{t("sftp.feature.deleteFile")}</li>
+            <li>{t("sftp.feature.remoteTextEdit")}</li>
+            <li>{t("sftp.feature.dragDropUpload")}</li>
+            <li>{t("common.rename")}</li>
+            <li>{t("sftp.feature.permissionModify")}</li>
           </ul>
           <h3 className="mb-2 mt-4 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-            待实现
+            {t("sftp.todo")}
           </h3>
           <ul className="space-y-1 text-xs text-muted-foreground">
-            <li>断点续传</li>
+            <li>{t("sftp.resume")}</li>
           </ul>
         </div>
       </div>
@@ -693,27 +693,27 @@ export function SftpPage() {
               </div>
               <div className="text-[10px] text-muted-foreground">
                 {formatBytes(editorEntry.size)}
-                {editorDirty ? " · 未保存" : ""}
+                {editorDirty ? t("sftp.unsaved") : ""}
               </div>
             </div>
             <button
               onClick={() => void handleSaveEditor()}
               disabled={editorLoading || editorSaving || !editorDirty}
               className="flex h-7 items-center gap-1 rounded border bg-background px-2 text-xs hover:bg-accent disabled:opacity-40"
-              title="保存"
+              title={t("common.save")}
             >
               {editorSaving ? (
                 <Loader2 className="h-3 w-3 animate-spin" />
               ) : (
                 <Save className="h-3 w-3" />
               )}
-              保存
+              {t("common.save")}
             </button>
             <button
               onClick={handleCloseEditor}
               disabled={editorSaving}
               className="flex h-7 w-7 items-center justify-center rounded text-muted-foreground hover:bg-accent disabled:opacity-40"
-              title="关闭"
+              title={t("common.close")}
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -722,7 +722,7 @@ export function SftpPage() {
             {editorLoading ? (
               <div className="flex h-full items-center justify-center gap-2 text-xs text-muted-foreground">
                 <Loader2 className="h-4 w-4 animate-spin" />
-                正在打开...
+                {t("sftp.opening")}
               </div>
             ) : (
               <Editor

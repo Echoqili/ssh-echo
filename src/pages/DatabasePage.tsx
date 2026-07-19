@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { Link, useParams } from "react-router-dom";
 import Editor from "@monaco-editor/react";
 import { save } from "@tauri-apps/plugin-dialog";
@@ -53,6 +54,7 @@ import { Skeleton } from "@/components/Skeleton/Skeleton";
  * - 右：SQL 编辑器 + 结果表
  */
 export function DatabasePage() {
+  const { t } = useTranslation();
   const { connId: activeConnId } = useParams<{ connId?: string }>();
 
   // 活跃连接池（conn_id -> 配置摘要）
@@ -72,7 +74,7 @@ export function DatabasePage() {
 
   // SQL 编辑器
   const [sql, setSql] = useState(
-    "-- 在此输入 SQL（Ctrl/Cmd+Enter 执行）\nSELECT 1;",
+    `-- ${t("database.runShortcut")}\nSELECT 1;`,
   );
   const [running, setRunning] = useState(false);
   const [activeQueryId, setActiveQueryId] = useState<string | null>(null);
@@ -110,19 +112,19 @@ export function DatabasePage() {
   const handleSaveQuery = () => {
     const trimmed = sql.trim();
     if (!trimmed) {
-      toast.error("SQL 不能为空");
+      toast.error(t("database.sqlEmpty"));
       return;
     }
     const firstLine = trimmed.split("\n")[0].slice(0, 40);
     const defaultName = firstLine.length === 40 ? firstLine + "…" : firstLine;
-    const name = prompt("收藏名（留空使用首行预览）:", defaultName);
+    const name = prompt(t("database.favoriteName"), defaultName);
     if (name === null) return;
     addSaved({
       name: name.trim() || defaultName,
       sql: trimmed,
       connId: activeId ?? undefined,
     });
-    toast.success("已收藏");
+    toast.success(t("database.favorited"));
   };
 
   /** 使用收藏 */
@@ -146,7 +148,7 @@ export function DatabasePage() {
   /** 导出查询结果 */
   const handleExport = async (format: "csv" | "json") => {
     if (!result || !result.isQuery || result.rows.length === 0) {
-      toast.error("暂无可导出的查询结果");
+      toast.error(t("database.noResultsToExport"));
       return;
     }
     let content: string;
@@ -168,7 +170,7 @@ export function DatabasePage() {
     }
     try {
       const filePath = await save({
-        title: `导出 ${format.toUpperCase()}`,
+        title: t("database.exportTitle", { format: format.toUpperCase() }),
         defaultPath: `query-${Date.now()}.${format}`,
         filters: [
           format === "csv"
@@ -178,9 +180,9 @@ export function DatabasePage() {
       });
       if (!filePath) return;
       await writeTextFile(filePath, content);
-      toast.success(`已导出到 ${filePath}`);
+      toast.success(t("database.exportSuccess", { path: filePath }));
     } catch (e) {
-      toast.error(`导出失败: ${e}`);
+      toast.error(t("database.exportFailed", { error: e }));
     }
   };
 
@@ -222,7 +224,7 @@ export function DatabasePage() {
     setDatabases([]);
     setTables({});
     setColumns({});
-    toast.error(`${operation}失败：连接已断开，请重新连接`);
+    toast.error(t("database.connectionLost", { operation }));
   }, []);
 
   /** 刷新数据库列表 */
@@ -237,7 +239,7 @@ export function DatabasePage() {
         setColumns({});
       } catch (e) {
         if (isConnectionLost(e)) {
-          handleConnectionLost(cid, "获取数据库列表");
+          handleConnectionLost(cid, t("database.operationListDatabases"));
         }
         // 其他错误已由底层 API 自动 toast
       } finally {
@@ -292,7 +294,7 @@ export function DatabasePage() {
           setTables((m) => ({ ...m, [db]: list }));
         } catch (e) {
           if (isConnectionLost(e)) {
-            handleConnectionLost(activeId, "获取表列表");
+            handleConnectionLost(activeId, t("database.operationListTables"));
           }
           // 其他错误已由底层 API 自动 toast
         }
@@ -316,7 +318,7 @@ export function DatabasePage() {
           setColumns((m) => ({ ...m, [key]: list }));
         } catch (e) {
           if (isConnectionLost(e)) {
-            handleConnectionLost(activeId, "描述表");
+            handleConnectionLost(activeId, t("database.operationDescribeTable"));
           }
           // 其他错误已由底层 API 自动 toast
         }
@@ -333,7 +335,7 @@ export function DatabasePage() {
       if (activeId === cid) {
         setActiveId(Object.keys(rest)[0] ?? null);
       }
-      toast.success("已断开");
+      toast.success(t("database.disconnected"));
     } catch {
       // 错误已由底层 API 自动 toast
     }
@@ -360,7 +362,10 @@ export function DatabasePage() {
       setResult(r);
       if (!r.isQuery) {
         toast.success(
-          `已影响 ${r.affectedRows} 行 · ${formatDuration(r.executionTimeMs)}`,
+          t("database.affectedRowsWithDuration", {
+            count: r.affectedRows,
+            duration: formatDuration(r.executionTimeMs),
+          }),
         );
       }
       // 刷新历史
@@ -371,11 +376,11 @@ export function DatabasePage() {
         cancelRequestedRef.current ||
         message.toLowerCase().includes("query execution was interrupted") ||
         message.toLowerCase().includes("query was interrupted");
-      setResultError(wasCancelled ? "查询已取消" : message);
+      setResultError(wasCancelled ? t("database.queryCancelled") : message);
       if (wasCancelled) {
-        toast.success("查询已取消");
+        toast.success(t("database.queryCancelled"));
       } else if (isConnectionLost(e)) {
-        handleConnectionLost(activeId, "SQL 执行");
+        handleConnectionLost(activeId, t("database.operationExecuteSql"));
       }
       // 其他错误已由底层 API 自动 toast
       reloadHistory(activeId);
@@ -393,7 +398,7 @@ export function DatabasePage() {
     setCancellingQuery(true);
     try {
       await dbApi.cancelQuery(activeQueryId);
-      toast.success("已发送取消请求");
+      toast.success(t("database.cancelRequested"));
     } catch {
       // 错误已由底层 API 自动 toast
       cancelRequestedRef.current = false;
@@ -423,7 +428,7 @@ export function DatabasePage() {
         >
           <ArrowLeft className="h-4 w-4" />
         </Link>
-        <h1 className="text-sm font-medium">数据库管理</h1>
+        <h1 className="text-sm font-medium">{t("database.title")}</h1>
         {activeConn && (
           <span className="ml-2 text-xs text-muted-foreground">
             · {activeConn.config.username}@{activeConn.config.host}:
@@ -435,7 +440,7 @@ export function DatabasePage() {
             onClick={() => activeId && refreshDatabases(activeId)}
             disabled={!activeId}
             className="flex h-7 w-7 items-center justify-center rounded text-muted-foreground hover:bg-accent disabled:opacity-40"
-            title="刷新"
+            title={t("common.refresh")}
           >
             <RefreshCw className="h-3.5 w-3.5" />
           </button>
@@ -447,9 +452,9 @@ export function DatabasePage() {
                 ? "bg-accent text-foreground"
                 : "text-muted-foreground hover:bg-accent",
             )}
-            title="收藏夹"
+            title={t("database.favorites")}
           >
-            <Bookmark className="h-3.5 w-3.5" /> 收藏
+            <Bookmark className="h-3.5 w-3.5" /> {t("database.favorite")}
             {savedQueries.length > 0 && (
               <span className="rounded bg-muted px-1 text-[10px]">
                 {savedQueries.length}
@@ -464,15 +469,15 @@ export function DatabasePage() {
                 ? "bg-accent text-foreground"
                 : "text-muted-foreground hover:bg-accent",
             )}
-            title="历史记录"
+            title={t("database.history")}
           >
-            <HistoryIcon className="h-3.5 w-3.5" /> 历史
+            <HistoryIcon className="h-3.5 w-3.5" /> {t("database.history")}
           </button>
           <button
             onClick={() => setShowConnDialog(true)}
             className="flex h-7 items-center gap-1 rounded border bg-background px-2 text-xs hover:bg-accent"
           >
-            <Plus className="h-3 w-3" /> 新建连接
+            <Plus className="h-3 w-3" /> {t("common.newConnection")}
           </button>
         </div>
       </div>
@@ -481,18 +486,18 @@ export function DatabasePage() {
         {/* Left: Connections */}
         <div className="w-52 shrink-0 overflow-y-auto border-r bg-card/30 p-2">
           <div className="mb-2 flex items-center justify-between px-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-            <span>连接 ({Object.keys(connections).length})</span>
+            <span>{t("database.connections", { count: Object.keys(connections).length })}</span>
             <button
               onClick={() => setShowConnDialog(true)}
               className="rounded p-0.5 hover:bg-accent"
-              title="新建"
+              title={t("common.newConnection")}
             >
               <Plus className="h-3 w-3" />
             </button>
           </div>
           {Object.keys(connections).length === 0 ? (
             <div className="px-2 py-6 text-center text-xs text-muted-foreground">
-              暂无连接
+              {t("database.noConnections")}
             </div>
           ) : (
             Object.entries(connections).map(([id, c]) => (
@@ -527,7 +532,7 @@ export function DatabasePage() {
                 <button
                   onClick={() => handleDisconnect(id)}
                   className="hidden rounded p-0.5 text-muted-foreground hover:bg-destructive/20 hover:text-destructive group-hover:inline-flex"
-                  title="断开"
+                  title={t("database.disconnect")}
                 >
                   <Trash2 className="h-3 w-3" />
                 </button>
@@ -539,16 +544,16 @@ export function DatabasePage() {
         {/* Middle: Object tree */}
         <div className="w-60 shrink-0 overflow-y-auto border-r bg-card/30 p-2">
           <div className="mb-1 flex items-center gap-1 px-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-            <span>对象</span>
+            <span>{t("database.objects")}</span>
             {treeLoading && <Loader2 className="h-3 w-3 animate-spin" />}
           </div>
           {!activeId ? (
             <div className="px-2 py-6 text-center text-xs text-muted-foreground">
-              请先创建连接
+              {t("database.createFirst")}
             </div>
           ) : databases.length === 0 ? (
             <div className="px-2 py-6 text-center text-xs text-muted-foreground">
-              暂无数据
+              {t("database.noData")}
             </div>
           ) : (
             databases
@@ -651,18 +656,18 @@ export function DatabasePage() {
           {/* Editor */}
           <div className="flex h-1/2 min-h-[180px] flex-col border-b">
             <div className="flex h-8 shrink-0 items-center gap-2 border-b bg-card/30 px-3">
-              <span className="text-xs font-medium">SQL 编辑器</span>
+              <span className="text-xs font-medium">{t("database.sqlEditor")}</span>
               <span className="text-[10px] text-muted-foreground">
-                Ctrl/Cmd+Enter 执行
+                {t("database.runShortcut")}
               </span>
               <button
                 onClick={handleSaveQuery}
                 disabled={!sql.trim()}
                 className="ml-auto flex h-6 items-center gap-1 rounded border bg-background px-2 text-xs hover:bg-accent disabled:opacity-40"
-                title="保存为收藏"
+                title={t("database.saveFavorite")}
               >
                 <BookmarkPlus className="h-3 w-3" />
-                收藏
+                {t("database.favorite")}
               </button>
               <button
                 onClick={() => handleRun()}
@@ -674,21 +679,21 @@ export function DatabasePage() {
                 ) : (
                   <Play className="h-3 w-3" />
                 )}
-                运行
+                {t("database.run")}
               </button>
               {running && (
                 <button
                   onClick={() => void handleCancelQuery()}
                   disabled={!activeQueryId || cancellingQuery}
                   className="flex h-6 items-center gap-1 rounded border border-destructive/40 bg-background px-2 text-xs text-destructive hover:bg-destructive/10 disabled:opacity-40"
-                  title="取消当前查询"
+                  title={t("database.cancelQuery")}
                 >
                   {cancellingQuery ? (
                     <Loader2 className="h-3 w-3 animate-spin" />
                   ) : (
                     <XCircle className="h-3 w-3" />
                   )}
-                  {cancellingQuery ? "取消中" : "取消"}
+                  {cancellingQuery ? t("database.cancelling") : t("common.cancel")}
                 </button>
               )}
             </div>
@@ -716,44 +721,44 @@ export function DatabasePage() {
           {/* Result */}
           <div className="flex flex-1 flex-col overflow-hidden">
             <div className="flex h-8 shrink-0 items-center gap-3 border-b bg-card/30 px-3 text-xs">
-              <span className="font-medium">结果</span>
+              <span className="font-medium">{t("database.result")}</span>
               {running && (
                 <span className="flex items-center gap-1 text-muted-foreground">
                   <Loader2 className="h-3 w-3 animate-spin" />
-                  {cancellingQuery ? "取消中" : "执行中"}
+                  {cancellingQuery ? t("database.cancelling") : t("database.running")}
                 </span>
               )}
               {result && (
                 <>
                   <span className="text-muted-foreground">
                     {result.isQuery
-                      ? `${result.rows.length} 行`
-                      : `${result.affectedRows} 行受影响`}
+                      ? t("database.rows", { count: result.rows.length })
+                      : t("database.affectedRows", { count: result.affectedRows })}
                   </span>
                   <span className="text-muted-foreground">
                     ⏱ {formatDuration(result.executionTimeMs)}
                   </span>
                   {result.isQuery && (
                     <span className="text-muted-foreground">
-                      {result.columns.length} 列
+                      {t("database.columns", { count: result.columns.length })}
                     </span>
                   )}
                 </>
               )}
-              {resultError && <span className="text-destructive">错误</span>}
+              {resultError && <span className="text-destructive">{t("database.errorLabel")}</span>}
               {result && result.isQuery && result.rows.length > 0 && (
                 <div className="ml-auto flex items-center gap-1">
                   <button
                     onClick={() => handleExport("csv")}
                     className="flex h-6 items-center gap-1 rounded border bg-background px-2 text-[11px] hover:bg-accent"
-                    title="导出为 CSV"
+                    title={t("database.exportCsv")}
                   >
                     <Download className="h-3 w-3" /> CSV
                   </button>
                   <button
                     onClick={() => handleExport("json")}
                     className="flex h-6 items-center gap-1 rounded border bg-background px-2 text-[11px] hover:bg-accent"
-                    title="导出为 JSON"
+                    title={t("database.exportJson")}
                   >
                     <Download className="h-3 w-3" /> JSON
                   </button>
@@ -768,16 +773,16 @@ export function DatabasePage() {
                 </pre>
               ) : !result ? (
                 <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
-                  尚无结果
+                  {t("database.noResults")}
                 </div>
               ) : result.isQuery ? (
                 <ResultTable result={result} />
               ) : (
                 <div className="p-3 text-xs">
-                  ✓ 操作成功
+                  {t("database.operationSuccess")}
                   {result.lastInsertId != null && (
                     <span className="ml-2 text-muted-foreground">
-                      自增 ID: {result.lastInsertId}
+                      {t("database.lastInsertId", { id: result.lastInsertId })}
                     </span>
                   )}
                 </div>
@@ -809,7 +814,7 @@ export function DatabasePage() {
             queries={visibleSaved}
             onPick={(q) => loadSavedQuery(q.id)}
             onDelete={(q) => {
-              if (confirm(`删除收藏「${q.name}」?`)) removeSaved(q.id);
+              if (confirm(t("database.deleteFavorite", { name: q.name }))) removeSaved(q.id);
             }}
             onClose={() => setShowSaved(false)}
           />
@@ -824,7 +829,7 @@ export function DatabasePage() {
             setConnections((m) => ({ ...m, [id]: { config } }));
             setActiveId(id);
             setShowConnDialog(false);
-            toast.success("已连接");
+            toast.success(t("database.connected"));
           }}
         />
       )}
@@ -841,6 +846,7 @@ function ConnectionDialog({
   onClose: () => void;
   onConnected: (id: string, config: DbConnectionConfig) => void;
 }) {
+  const { t } = useTranslation();
   const [form, setForm] = useState<DbConnectionConfig>({
     name: "",
     dbType: "mysql",
@@ -884,7 +890,7 @@ function ConnectionDialog({
   /** 测试连接（不写入管理器） */
   const handleTest = async () => {
     if (!form.host || !form.username) {
-      toast.error("请填写主机和用户名");
+      toast.error(t("database.fillHostAndUser"));
       return;
     }
     setTesting(true);
@@ -892,7 +898,7 @@ function ConnectionDialog({
     try {
       const ms = await dbApi.testConnection(buildConfig());
       setTestStatus({ kind: "success", ms });
-      toast.success(`连接成功 (${ms}ms)`);
+      toast.success(t("database.testSuccess", { ms }));
     } catch (e) {
       const msg = String(e);
       setTestStatus({ kind: "error", msg });
@@ -904,7 +910,7 @@ function ConnectionDialog({
 
   const handleConnect = async () => {
     if (!form.host || !form.username) {
-      toast.error("请填写主机和用户名");
+      toast.error(t("database.fillHostAndUser"));
       return;
     }
     setConnecting(true);
@@ -929,9 +935,9 @@ function ConnectionDialog({
       >
         <div className="mb-4 flex items-center justify-between">
           <div>
-            <h2 className="text-lg font-semibold">新建数据库连接</h2>
+            <h2 className="text-lg font-semibold">{t("database.newConnection")}</h2>
             <p className="text-xs text-muted-foreground">
-              通过 SSH 隧道直连远程数据库（v0.4）
+              {t("database.subtitle")}
             </p>
           </div>
           <button onClick={onClose} className="rounded p-1 hover:bg-accent">
@@ -942,16 +948,16 @@ function ConnectionDialog({
         <div className="grid gap-3">
           <div className="grid grid-cols-3 gap-2">
             <div className="col-span-2 space-y-1.5">
-              <label className="text-xs font-medium">连接名</label>
+              <label className="text-xs font-medium">{t("database.connectionName")}</label>
               <input
-                placeholder="生产 MySQL"
+                placeholder={t("database.connectionNamePlaceholder")}
                 value={form.name}
                 onChange={(e) => setForm({ ...form, name: e.target.value })}
                 className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus:border-primary"
               />
             </div>
             <div className="space-y-1.5">
-              <label className="text-xs font-medium">类型</label>
+              <label className="text-xs font-medium">{t("database.type")}</label>
               <select
                 value={form.dbType}
                 onChange={(e) =>
@@ -978,7 +984,7 @@ function ConnectionDialog({
 
           <div className="grid grid-cols-3 gap-2">
             <div className="col-span-2 space-y-1.5">
-              <label className="text-xs font-medium">主机</label>
+              <label className="text-xs font-medium">{t("database.host")}</label>
               <input
                 placeholder={useTunnel ? "127.0.0.1" : "192.168.1.10"}
                 value={form.host}
@@ -987,7 +993,7 @@ function ConnectionDialog({
               />
             </div>
             <div className="space-y-1.5">
-              <label className="text-xs font-medium">端口</label>
+              <label className="text-xs font-medium">{t("database.port")}</label>
               <input
                 type="number"
                 value={form.port}
@@ -1001,7 +1007,7 @@ function ConnectionDialog({
 
           <div className="grid grid-cols-2 gap-2">
             <div className="space-y-1.5">
-              <label className="text-xs font-medium">用户名</label>
+              <label className="text-xs font-medium">{t("database.username")}</label>
               <input
                 value={form.username}
                 onChange={(e) => setForm({ ...form, username: e.target.value })}
@@ -1009,9 +1015,9 @@ function ConnectionDialog({
               />
             </div>
             <div className="space-y-1.5">
-              <label className="text-xs font-medium">数据库（可选）</label>
+              <label className="text-xs font-medium">{t("database.databaseOptional")}</label>
               <input
-                placeholder="留空则连接后选择"
+                placeholder={t("database.databasePlaceholder")}
                 value={form.database ?? ""}
                 onChange={(e) => setForm({ ...form, database: e.target.value })}
                 className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus:border-primary"
@@ -1020,7 +1026,7 @@ function ConnectionDialog({
           </div>
 
           <div className="space-y-1.5">
-            <label className="text-xs font-medium">密码</label>
+            <label className="text-xs font-medium">{t("database.password")}</label>
             <div className="relative">
               <input
                 type={showPwd ? "text" : "password"}
@@ -1052,13 +1058,13 @@ function ConnectionDialog({
                 onChange={(e) => setUseTunnel(e.target.checked)}
                 className="h-3.5 w-3.5"
               />
-              <span className="font-medium">通过 SSH 隧道连接（内网 DB）</span>
+              <span className="font-medium">{t("database.useSshTunnel")}</span>
             </label>
             {useTunnel && (
               <div className="mt-2 space-y-2">
                 {sshSessions.length === 0 ? (
                   <div className="text-[11px] text-muted-foreground">
-                    ⚠️ 暂无可用 SSH 会话，请先在首页建立连接
+                    ⚠️ {t("database.noSshSessions")}
                   </div>
                 ) : (
                   <select
@@ -1071,7 +1077,7 @@ function ConnectionDialog({
                     }
                     className="flex h-8 w-full rounded-md border border-input bg-background px-2 text-xs outline-none focus:border-primary"
                   >
-                    <option value="">选择 SSH 会话…</option>
+                    <option value="">{t("database.selectSshSession")}</option>
                     {sshSessions.map((s) => (
                       <option key={s.id} value={s.id}>
                         {s.username}@{s.host} ({s.id.slice(0, 8)})
@@ -1082,7 +1088,7 @@ function ConnectionDialog({
                 <div className="grid grid-cols-3 gap-2">
                   <div className="col-span-2 space-y-1">
                     <label className="text-[11px] text-muted-foreground">
-                      内网 DB 主机
+                      {t("database.internalDbHost")}
                     </label>
                     <input
                       value={tunnelCfg.remoteHost}
@@ -1097,7 +1103,7 @@ function ConnectionDialog({
                   </div>
                   <div className="space-y-1">
                     <label className="text-[11px] text-muted-foreground">
-                      端口
+                      {t("database.port")}
                     </label>
                     <input
                       type="number"
@@ -1123,7 +1129,7 @@ function ConnectionDialog({
             {testStatus.kind === "success" && (
               <span className="inline-flex items-center gap-1 whitespace-nowrap text-green-600">
                 <CheckCircle2 className="h-3.5 w-3.5" />
-                连接成功 · {testStatus.ms}ms
+                {t("database.testSuccess", { ms: testStatus.ms })}
               </span>
             )}
             {testStatus.kind === "error" && (
@@ -1142,7 +1148,7 @@ function ConnectionDialog({
               onClick={onClose}
               className="inline-flex h-9 items-center whitespace-nowrap rounded-md border px-4 text-sm transition-colors hover:bg-accent"
             >
-              取消
+              {t("common.cancel")}
             </button>
             <button
               onClick={handleTest}
@@ -1154,7 +1160,7 @@ function ConnectionDialog({
               ) : (
                 <Zap className="h-3 w-3" />
               )}
-              测试连接
+              {t("database.testConnection")}
             </button>
             <button
               onClick={handleConnect}
@@ -1162,7 +1168,7 @@ function ConnectionDialog({
               className="inline-flex h-9 items-center gap-1 whitespace-nowrap rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
             >
               {connecting && <Loader2 className="h-3 w-3 animate-spin" />}
-              连接
+              {t("database.connect")}
             </button>
           </div>
         </div>
@@ -1186,20 +1192,21 @@ function HistoryPanel({
   onRun: (e: SqlHistoryEntry) => void;
   onClear: () => void;
 }) {
+  const { t } = useTranslation();
   return (
     <div className="flex w-72 shrink-0 flex-col overflow-hidden border-l bg-card/30">
       <div className="flex h-8 shrink-0 items-center justify-between border-b bg-card/30 px-3">
         <span className="flex items-center gap-1.5 text-xs font-medium">
-          <HistoryIcon className="h-3.5 w-3.5" /> 历史记录
+          <HistoryIcon className="h-3.5 w-3.5" /> {t("database.history")}
           <span className="text-muted-foreground">({entries.length}/50)</span>
         </span>
         <button
           onClick={onClear}
           disabled={entries.length === 0}
-          aria-label="清空历史记录"
+          aria-label={t("database.clearHistory")}
           className="flex h-6 items-center gap-1 rounded px-1.5 text-[10px] text-muted-foreground hover:bg-accent disabled:opacity-40"
         >
-          <Trash2 className="h-3 w-3" /> 清空
+          <Trash2 className="h-3 w-3" /> {t("database.clearHistory")}
         </button>
       </div>
       <div className="flex-1 overflow-y-auto">
@@ -1211,7 +1218,7 @@ function HistoryPanel({
           </div>
         ) : entries.length === 0 ? (
           <div className="px-3 py-8 text-center text-xs text-muted-foreground">
-            暂无执行记录
+            {t("database.emptyHistory")}
           </div>
         ) : (
           <ul className="divide-y divide-border/50">
@@ -1221,7 +1228,7 @@ function HistoryPanel({
                 onClick={() => onPick(e)}
                 onDoubleClick={() => onRun(e)}
                 className="cursor-pointer px-3 py-2 transition-colors hover:bg-accent/50"
-                title={`单击写回编辑器 · 双击直接执行\n${e.sql}`}
+                title={`${t("database.clickToEdit")} · ${t("database.doubleClickToRun")}\n${e.sql}`}
               >
                 <div className="flex items-center gap-1.5 text-xs">
                   {e.success ? (
@@ -1235,9 +1242,9 @@ function HistoryPanel({
                   <Clock className="h-2.5 w-2.5" />
                   <span>{formatDuration(e.executionTimeMs)}</span>
                   <span>·</span>
-                  <span>{e.rowCount} 行</span>
+                  <span>{t("database.rows", { count: e.rowCount })}</span>
                   <span>·</span>
-                  <span>{formatRelativeTime(e.executedAt)}</span>
+                  <span>{formatRelativeTime(e.executedAt, t)}</span>
                 </div>
                 {e.error && (
                   <div className="mt-0.5 truncate text-[10px] text-destructive">
@@ -1254,11 +1261,14 @@ function HistoryPanel({
 }
 
 /** 把 Unix 毫秒转为相对时间（刚刚 / N 分钟前 / N 小时前 / YYYY-MM-DD） */
-function formatRelativeTime(ms: number): string {
+function formatRelativeTime(
+  ms: number,
+  t: (key: string, options?: { count?: number }) => string,
+): string {
   const diff = Date.now() - ms;
-  if (diff < 60_000) return "刚刚";
-  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} 分钟前`;
-  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)} 小时前`;
+  if (diff < 60_000) return t("database.justNow");
+  if (diff < 3_600_000) return t("database.minutesAgo", { count: Math.floor(diff / 60_000) });
+  if (diff < 86_400_000) return t("database.hoursAgo", { count: Math.floor(diff / 3_600_000) });
   const d = new Date(ms);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
@@ -1266,6 +1276,7 @@ function formatRelativeTime(ms: number): string {
 // ============= Result Table =============
 
 function ResultTable({ result }: { result: QueryResult }) {
+  const { t } = useTranslation();
   const formatCell = useMemo(
     () => (v: string | number | boolean | null) => {
       if (v === null)
@@ -1279,7 +1290,7 @@ function ResultTable({ result }: { result: QueryResult }) {
   if (result.rows.length === 0) {
     return (
       <div className="flex h-full items-center justify-center p-3 text-xs text-muted-foreground">
-        查询成功 · 0 行
+        {t("database.querySuccessZeroRows")}
       </div>
     );
   }
@@ -1339,11 +1350,12 @@ function SavedPanel({
   ) => void;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
   return (
     <div className="flex w-72 shrink-0 flex-col border-l bg-card/30">
       <div className="flex h-9 shrink-0 items-center gap-2 border-b px-3 text-sm font-medium">
         <Bookmark className="h-3.5 w-3.5 text-yellow-500" />
-        收藏夹
+        {t("database.favorites")}
         <span className="text-xs text-muted-foreground">
           ({queries.length})
         </span>
@@ -1356,9 +1368,9 @@ function SavedPanel({
       </div>
       {queries.length === 0 ? (
         <div className="p-6 text-center text-xs text-muted-foreground">
-          暂无收藏
+          {t("database.noFavorites")}
           <br />
-          在编辑器中点击「收藏」按钮保存
+          {t("database.saveFavoriteHint")}
         </div>
       ) : (
         <div className="flex-1 overflow-y-auto">
@@ -1372,7 +1384,7 @@ function SavedPanel({
                   <span className="truncate text-xs font-medium">{q.name}</span>
                   {q.connId === undefined && (
                     <span className="shrink-0 rounded bg-muted px-1 text-[9px] text-muted-foreground">
-                      通用
+                      {t("database.generic")}
                     </span>
                   )}
                 </div>
@@ -1381,14 +1393,14 @@ function SavedPanel({
                 </pre>
                 {q.lastUsedAt && (
                   <div className="mt-0.5 text-[10px] text-muted-foreground/70">
-                    上次使用：{formatRelativeTime(q.lastUsedAt)}
+                    {t("database.lastUsed", { time: formatRelativeTime(q.lastUsedAt, t) })}
                   </div>
                 )}
               </button>
               <button
                 onClick={() => onDelete(q)}
                 className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity hover:bg-destructive/20 hover:text-destructive group-hover:opacity-100"
-                title="删除"
+                title={t("common.delete")}
               >
                 <Trash2 className="h-3 w-3" />
               </button>

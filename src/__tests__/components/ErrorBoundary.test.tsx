@@ -4,6 +4,17 @@ import { render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { ErrorBoundary } from "@/components/ErrorBoundary/ErrorBoundary";
 
+vi.mock("react-i18next", () => ({
+  useTranslation: () => ({
+    t: (key: string, options?: Record<string, unknown>) => {
+      if (options && typeof options === "object") {
+        return String(key).replace(/{{\s*(\w+)\s*}}/g, (_, k) => String((options as Record<string, unknown>)[k] ?? ""));
+      }
+      return key;
+    },
+  }),
+}));
+
 function Bomb(): JSX.Element {
   throw new Error("💥 test failure");
 }
@@ -42,7 +53,7 @@ describe("ErrorBoundary", () => {
       </ErrorBoundary>
     ));
     expect(screen.getByRole("alert")).toBeInTheDocument();
-    expect(screen.getByText(/出现了一个未处理的错误/)).toBeInTheDocument();
+    expect(screen.getByText(/errorBoundary\.title/)).toBeInTheDocument();
   });
 
   it("fallback 提供重载按钮", () => {
@@ -51,6 +62,6 @@ describe("ErrorBoundary", () => {
         <Bomb />
       </ErrorBoundary>
     ));
-    expect(screen.getByRole("button", { name: /重载/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /errorBoundary\.reload/ })).toBeInTheDocument();
   });
 });

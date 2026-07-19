@@ -19,12 +19,15 @@ import type { DockerContainer, DockerImage } from "@/lib/tauri";
 import { useSessionStore } from "@/stores/sessionStore";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
+import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 
 type View = "containers" | "images";
 
 export function DockerPage() {
   const { sessionId } = useParams<{ sessionId?: string }>();
   const { sessions } = useSessionStore();
+  const { t } = useTranslation();
 
   const [view, setView] = useState<View>("containers");
   const [containers, setContainers] = useState<DockerContainer[]>([]);
@@ -79,19 +82,19 @@ export function DockerPage() {
       switch (action) {
         case "start":
           await dockerApi.startContainer(sessionId, container.id);
-          toast.success(`容器 ${container.name} 已启动`);
+          toast.success(t("docker.containerStarted", { name: container.name }));
           break;
         case "stop":
           await dockerApi.stopContainer(sessionId, container.id);
-          toast.success(`容器 ${container.name} 已停止`);
+          toast.success(t("docker.containerStopped", { name: container.name }));
           break;
         case "restart":
           await dockerApi.restartContainer(sessionId, container.id);
-          toast.success(`容器 ${container.name} 已重启`);
+          toast.success(t("docker.containerRestarted", { name: container.name }));
           break;
         case "remove":
           await dockerApi.removeContainer(sessionId, container.id);
-          toast.success(`容器 ${container.name} 已删除`);
+          toast.success(t("docker.containerRemoved", { name: container.name }));
           if (selectedContainer?.id === container.id) {
             setSelectedContainer(null);
             setLogs("");
@@ -112,7 +115,7 @@ export function DockerPage() {
       const output = await dockerApi.containerLogs(sessionId, container.id, 200);
       setLogs(output);
     } catch (e) {
-      setLogs(`加载日志失败: ${e}`);
+      setLogs(t("docker.loadLogsFailed", { error: String(e) }));
     } finally {
       setLogsLoading(false);
     }
@@ -122,7 +125,7 @@ export function DockerPage() {
     if (!sessionId) return;
     try {
       await dockerApi.removeImage(sessionId, image.id);
-      toast.success(`镜像 ${image.repository}:${image.tag} 已删除`);
+      toast.success(t("docker.imageRemoved", { name: `${image.repository}:${image.tag}` }));
       refresh();
     } catch {
       // 错误已由底层 API 自动 toast
@@ -146,12 +149,12 @@ export function DockerPage() {
         <div className="flex flex-1 items-center justify-center">
           <div className="text-center">
             <ContainerIcon className="mx-auto mb-3 h-12 w-12 text-muted-foreground opacity-30" />
-            <p className="text-sm text-muted-foreground">请先从首页选择一个 SSH 会话</p>
+            <p className="text-sm text-muted-foreground">{t("docker.noSession")}</p>
             <Link
               to="/"
               className="mt-3 inline-flex h-8 items-center rounded-md border px-3 text-xs hover:bg-accent"
             >
-              返回首页
+              {t("common.backHome")}
             </Link>
           </div>
         </div>
@@ -173,7 +176,7 @@ export function DockerPage() {
       {dockerAvailable === false && (
         <div className="flex items-center gap-2 border-b bg-yellow-500/10 px-3 py-2 text-xs text-yellow-600 dark:text-yellow-400">
           <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-          <span>远程主机未安装 Docker 或当前用户无权限，请安装 Docker 或将用户加入 docker 组</span>
+          <span>{t("docker.notAvailable")}</span>
         </div>
       )}
 
@@ -206,7 +209,7 @@ export function DockerPage() {
             <div className="flex w-[420px] shrink-0 flex-col border-l bg-card/30">
               <div className="flex h-9 shrink-0 items-center justify-between border-b px-3">
                 <span className="truncate text-xs font-medium">
-                  日志: {selectedContainer.name}
+                  {t("docker.logsTitle", { name: selectedContainer.name })}
                 </span>
                 <button
                   onClick={() => {
@@ -221,11 +224,11 @@ export function DockerPage() {
               <div className="flex-1 overflow-auto p-2">
                 {logsLoading ? (
                   <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
-                    加载中...
+                    {t("common.loading")}
                   </div>
                 ) : (
                   <pre className="whitespace-pre-wrap break-all font-mono text-[11px] leading-relaxed text-muted-foreground">
-                    {logs || "无日志输出"}
+                    {logs || t("docker.noLogs")}
                   </pre>
                 )}
               </div>
@@ -239,7 +242,7 @@ export function DockerPage() {
         <div className="flex flex-1 items-center justify-center">
           <div className="flex items-center gap-2 text-sm text-muted-foreground">
             <RefreshCw className="h-4 w-4 animate-spin" />
-            检查 Docker 环境...
+            {t("docker.checking")}
           </div>
         </div>
       )}
@@ -260,6 +263,7 @@ function Header({
   setView: (v: View) => void;
   sessionName?: string;
 }) {
+  const { t } = useTranslation();
   return (
     <div className="flex h-10 shrink-0 items-center gap-2 border-b bg-card/50 px-3">
       <Link
@@ -268,7 +272,7 @@ function Header({
       >
         <ArrowLeft className="h-4 w-4" />
       </Link>
-      <h1 className="text-sm font-medium">容器管理</h1>
+      <h1 className="text-sm font-medium">{t("docker.title")}</h1>
       {sessionName && (
         <span className="text-xs text-muted-foreground">· {sessionName}</span>
       )}
@@ -284,7 +288,7 @@ function Header({
             )}
           >
             <ContainerIcon className="h-3 w-3" />
-            容器
+            {t("docker.containers")}
           </button>
           <button
             onClick={() => setView("images")}
@@ -296,14 +300,14 @@ function Header({
             )}
           >
             <Box className="h-3 w-3" />
-            镜像
+            {t("docker.images")}
           </button>
         </div>
         <button
           onClick={onRefresh}
           disabled={loading}
           className="flex h-7 w-7 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent disabled:opacity-50"
-          title="刷新"
+          title={t("common.refresh")}
         >
           <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} />
         </button>
@@ -332,11 +336,13 @@ function ContainerList({
   onViewLogs: (container: DockerContainer) => void;
   selectedId?: string;
 }) {
+  const { t } = useTranslation();
+
   if (loading && containers.length === 0) {
     return (
       <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground">
         <RefreshCw className="mr-2 h-4 w-4 animate-spin" />
-        加载中...
+        {t("common.loading")}
       </div>
     );
   }
@@ -346,7 +352,7 @@ function ContainerList({
       <div className="flex flex-1 items-center justify-center">
         <div className="text-center">
           <ContainerIcon className="mx-auto mb-2 h-10 w-10 text-muted-foreground opacity-30" />
-          <p className="text-sm text-muted-foreground">没有容器</p>
+          <p className="text-sm text-muted-foreground">{t("docker.noContainers")}</p>
         </div>
       </div>
     );
@@ -358,11 +364,11 @@ function ContainerList({
         <thead className="sticky top-0 border-b bg-card/80 backdrop-blur">
           <tr className="text-left text-muted-foreground">
             <th className="w-6 py-2 pl-3" />
-            <th className="py-2 pr-2 font-medium">名称</th>
-            <th className="py-2 pr-2 font-medium">镜像</th>
-            <th className="py-2 pr-2 font-medium">状态</th>
-            <th className="py-2 pr-2 font-medium">端口</th>
-            <th className="py-2 pr-6 text-right font-medium">操作</th>
+            <th className="py-2 pr-2 font-medium">{t("docker.name")}</th>
+            <th className="py-2 pr-2 font-medium">{t("docker.image")}</th>
+            <th className="py-2 pr-2 font-medium">{t("docker.status")}</th>
+            <th className="py-2 pr-2 font-medium">{t("docker.ports")}</th>
+            <th className="py-2 pr-6 text-right font-medium">{t("docker.actions")}</th>
           </tr>
         </thead>
         <tbody>
@@ -433,7 +439,7 @@ function ContainerList({
                       {!isRunning && (
                         <ActionButton
                           icon={Play}
-                          title="启动"
+                          title={t("docker.start")}
                           onClick={() => onAction("start", c)}
                           className="text-green-600 hover:bg-green-500/10"
                         />
@@ -441,26 +447,26 @@ function ContainerList({
                       {isRunning && (
                         <ActionButton
                           icon={Square}
-                          title="停止"
+                          title={t("docker.stop")}
                           onClick={() => onAction("stop", c)}
                           className="text-orange-600 hover:bg-orange-500/10"
                         />
                       )}
                       <ActionButton
                         icon={RotateCw}
-                        title="重启"
+                        title={t("docker.restart")}
                         onClick={() => onAction("restart", c)}
                         className="text-blue-600 hover:bg-blue-500/10"
                       />
                       <ActionButton
                         icon={Terminal}
-                        title="日志"
+                        title={t("docker.logs")}
                         onClick={() => onViewLogs(c)}
                         className="text-muted-foreground hover:bg-accent"
                       />
                       <ActionButton
                         icon={Trash2}
-                        title="删除"
+                        title={t("docker.remove")}
                         onClick={() => onAction("remove", c)}
                         className="text-red-600 hover:bg-red-500/10"
                       />
@@ -471,13 +477,13 @@ function ContainerList({
                   <tr className="bg-muted/20">
                     <td colSpan={6} className="px-6 py-2">
                       <div className="grid grid-cols-2 gap-x-6 gap-y-1 text-[11px]">
-                        <DetailRow label="容器 ID" value={c.id} mono />
-                        <DetailRow label="创建时间" value={formatTime(c.created)} />
-                        <DetailRow label="完整镜像" value={c.image} mono />
-                        <DetailRow label="状态" value={c.status} />
+                        <DetailRow label={t("docker.containerId")} value={c.id} mono />
+                        <DetailRow label={t("docker.createdAt")} value={formatTime(c.created, t)} />
+                        <DetailRow label={t("docker.fullImage")} value={c.image} mono />
+                        <DetailRow label={t("docker.status")} value={c.status} />
                         {c.ports.length > 0 && (
                           <div className="col-span-2">
-                            <span className="text-muted-foreground">端口映射:</span>
+                            <span className="text-muted-foreground">{t("docker.portMappings")}</span>
                             <div className="mt-0.5 flex flex-wrap gap-1">
                               {c.ports.map((p, i) => (
                                 <span
@@ -512,11 +518,13 @@ function ImageList({
   loading: boolean;
   onRemove: (image: DockerImage) => void;
 }) {
+  const { t } = useTranslation();
+
   if (loading && images.length === 0) {
     return (
       <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground">
         <RefreshCw className="mr-2 h-4 w-4 animate-spin" />
-        加载中...
+        {t("common.loading")}
       </div>
     );
   }
@@ -526,7 +534,7 @@ function ImageList({
       <div className="flex flex-1 items-center justify-center">
         <div className="text-center">
           <Box className="mx-auto mb-2 h-10 w-10 text-muted-foreground opacity-30" />
-          <p className="text-sm text-muted-foreground">没有镜像</p>
+          <p className="text-sm text-muted-foreground">{t("docker.noImages")}</p>
         </div>
       </div>
     );
@@ -537,12 +545,12 @@ function ImageList({
       <table className="w-full text-xs">
         <thead className="sticky top-0 border-b bg-card/80 backdrop-blur">
           <tr className="text-left text-muted-foreground">
-            <th className="py-2 pl-3 pr-2 font-medium">仓库</th>
-            <th className="py-2 pr-2 font-medium">标签</th>
-            <th className="py-2 pr-2 font-medium">ID</th>
-            <th className="py-2 pr-2 font-medium">大小</th>
-            <th className="py-2 pr-2 font-medium">创建时间</th>
-            <th className="py-2 pr-6 text-right font-medium">操作</th>
+            <th className="py-2 pl-3 pr-2 font-medium">{t("docker.repository")}</th>
+            <th className="py-2 pr-2 font-medium">{t("docker.tag")}</th>
+            <th className="py-2 pr-2 font-medium">{t("docker.id")}</th>
+            <th className="py-2 pr-2 font-medium">{t("docker.size")}</th>
+            <th className="py-2 pr-2 font-medium">{t("docker.created")}</th>
+            <th className="py-2 pr-6 text-right font-medium">{t("docker.actions")}</th>
           </tr>
         </thead>
         <tbody>
@@ -566,13 +574,13 @@ function ImageList({
               </td>
               <td className="py-2 pr-2 text-muted-foreground">{img.size}</td>
               <td className="py-2 pr-2 text-muted-foreground">
-                {formatTime(img.created)}
+                {formatTime(img.created, t)}
               </td>
               <td className="py-2 pr-6 text-right">
                 <button
                   onClick={() => onRemove(img)}
                   className="rounded p-1 text-red-600 transition-colors hover:bg-red-500/10"
-                  title="删除镜像"
+                  title={t("docker.removeImage")}
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>
@@ -644,14 +652,14 @@ function DetailRow({
   );
 }
 
-function formatTime(unix: number): string {
+function formatTime(unix: number, t: TFunction): string {
   if (!unix) return "-";
   const d = new Date(unix * 1000);
   const now = Date.now();
   const diff = now - unix * 1000;
-  if (diff < 60_000) return "刚刚";
-  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} 分钟前`;
-  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)} 小时前`;
-  if (diff < 604_800_000) return `${Math.floor(diff / 86_400_000)} 天前`;
+  if (diff < 60_000) return t("docker.justNow");
+  if (diff < 3_600_000) return t("docker.minutesAgo", { count: Math.floor(diff / 60_000) });
+  if (diff < 86_400_000) return t("docker.hoursAgo", { count: Math.floor(diff / 3_600_000) });
+  if (diff < 604_800_000) return t("docker.daysAgo", { count: Math.floor(diff / 86_400_000) });
   return d.toLocaleDateString();
 }
