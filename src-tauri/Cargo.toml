@@ -1,6 +1,6 @@
 [package]
 name = "ssh-echo"
-version = "1.1.3"
+version = "1.1.4"
 description = "Lightweight, secure, zero-dependency cross-platform SSH desktop client"
 authors = ["Echoqili <1985694657@qq.com>"]
 edition = "2021"
