@@ -90,4 +90,5 @@ package-lock.json
 
 # Playwright test results
 test-results/
+e2e/screenshots/
 
