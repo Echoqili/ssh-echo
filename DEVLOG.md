@@ -825,4 +825,4 @@ openspec/
 - `921b939` `feat(build): add build-and-install scripts`
 - `210a60a` `chore(v1.1.4): bump version`
 
-> 注：v1.1.4 仅作为本地测试版本 bump，尚未创建 Git tag，因此不会触发 GitHub Release。
+> Tag `v1.1.4` 已创建并推送，GitHub Release workflow 已触发。
