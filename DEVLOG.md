@@ -826,3 +826,25 @@ openspec/
 - `210a60a` `chore(v1.1.4): bump version`
 
 > Tag `v1.1.4` 已创建并推送，GitHub Release workflow 已触发。
+
+---
+
+## 18. 用户手册 (2026-07-19) ✅
+
+> 目标：为 v1.1.4 版本编写一份面向最终用户的操作手册。
+
+### 18.1 新增文档
+
+- [docs/user-manual.md](file:///d:/pyworkplace/ssh-echo/docs/user-manual.md) — SSH ECHO 用户手册，包含：
+  - 产品简介与核心特性
+  - 安装与启动（安装包 + 源码打包）
+  - 主界面导览与侧边栏说明
+  - SSH 连接管理
+  - 终端、SFTP、数据库、Docker、端口转发、审计日志使用说明
+  - 命令面板与快捷键
+  - 设置项说明
+  - 常见问题与获得帮助
+
+### 18.2 提交记录
+
+- `docs: add user manual for v1.1.4`
