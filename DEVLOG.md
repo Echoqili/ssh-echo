@@ -2,7 +2,23 @@
 
 > 跨日协作笔记：当前进度、待办、上下文，第二天可以直接从这里接着干。
 >
-> 最近更新：2026-06-09（周一）
+> 最近更新：2026-07-20（周一）
+
+---
+
+## 最新更新（2026-07-20）
+
+- 当前版本：`v1.1.5`（已通过 sync_version.py 管理）。
+- 用 VM `192.168.58.130`（licco/licco123）和 `192.168.58.131`（licco2/licco123）搭建了真实 SSH 测试环境。
+- 优化 `scripts/test-ssh.mjs`：修复 host key 指纹提取、把数据库/Redis/HTTP 等未安装服务标记为可忽略，避免误报失败。
+- 新增测试：
+  - `e2e/connection.spec.ts`：Playwright E2E 覆盖连接成功（loading → 成功提示 → 跳转终端）和连接失败（友好错误 → 不跳转）。
+  - `src/lib/tauri.test.ts`：Vitest 单元测试覆盖 `extractErrorMessage` / `friendlySshError`。
+- 测试现状：
+  - `cargo test --lib`：37 passed
+  - `pnpm test:unit`：76 passed
+  - `pnpm exec playwright test`：38 passed
+- 已知限制：Windows 下 Tauri cdylib 导致 `src-tauri/tests/` 形式的 Rust 集成测试在运行时出现 `STATUS_ENTRYPOINT_NOT_FOUND`，后续如需 Rust 层真实 SSH 集成测试，建议把 SSH 核心拆分为独立 workspace crate。
 
 ---
 
