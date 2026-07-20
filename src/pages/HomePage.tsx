@@ -24,7 +24,7 @@ import {
 } from "lucide-react";
 import { useSessionStore, type Session } from "@/stores/sessionStore";
 import { useConnectionStore } from "@/stores/connectionStore";
-import { sshApi, type SshConnectConfig, type SavedConnection } from "@/lib/tauri";
+import { sshApi, extractErrorMessage, friendlySshError, type SshConnectConfig, type SavedConnection } from "@/lib/tauri";
 import { uuid } from "@/lib/utils";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -221,8 +221,9 @@ export function HomePage() {
       closeDialog();
       toast.success(t("home.connectedTo", { host: form.host }));
       navigate(`/terminal/${sessionId}`);
-    } catch {
-      // 错误已由底层 API 自动 toast
+    } catch (err) {
+      const message = friendlySshError(err);
+      toast.error(t("home.connectionFailed", { host: form.host, error: message }));
     } finally {
       setConnecting(false);
     }
@@ -247,8 +248,9 @@ export function HomePage() {
       addSession(session);
       toast.success(t("home.connectedTo", { host: conn.host }));
       navigate(`/terminal/${sessionId}`);
-    } catch {
-      // 错误已由底层 API 自动 toast
+    } catch (err) {
+      const message = friendlySshError(err);
+      toast.error(t("home.connectionFailed", { host: conn.host, error: message }));
     } finally {
       setConnectingId(null);
     }

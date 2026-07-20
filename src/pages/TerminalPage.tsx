@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useParams, useNavigate, Link } from "react-router-dom";
+import { useParams, useNavigate, Link, Navigate } from "react-router-dom";
 import {
   ArrowLeft,
   X,
@@ -71,13 +71,19 @@ export function TerminalPage() {
     [],
   );
 
-  // 初始化 - 如果 URL 带 sessionId 则加入标签
+  // 初始化 - 只有 sessionId 在当前有效会话中才加入标签
   useEffect(() => {
     if (!sessionId) return;
+    const exists = sessions.some((s) => s.id === sessionId);
+    if (!exists) {
+      // 会话已失效或不存在，避免进入空白终端
+      navigate("/", { replace: true });
+      return;
+    }
     setTabs((prev) => (prev.includes(sessionId) ? prev : [...prev, sessionId]));
     setActiveTab(sessionId);
     setActive(sessionId);
-  }, [sessionId, setActive]);
+  }, [sessionId, setActive, sessions, navigate]);
 
   // 页面层只关心关闭事件；终端输出由 Terminal 组件直接写入 xterm。
   useEffect(() => {
@@ -171,6 +177,11 @@ export function TerminalPage() {
   };
 
   const activeSession = sessions.find((s) => s.id === activeTab);
+
+  // URL 中指定了 sessionId，但该会话已失效或不存在时，直接重定向到首页
+  if (sessionId && !sessions.some((s) => s.id === sessionId)) {
+    return <Navigate to="/" replace />;
+  }
 
   return (
     <div className="flex h-full flex-col bg-background">

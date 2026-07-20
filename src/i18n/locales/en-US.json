@@ -123,6 +123,7 @@
     "connecting": "Connecting...",
     "connectingTo": "Connecting to {{host}}...",
     "connectedTo": "Connected to {{host}}",
+    "connectionFailed": "Failed to connect to {{host}}: {{error}}",
     "vaultUnlocked": "Vault unlocked",
     "enterOldAndNewPassword": "Please enter old and new password",
     "importedHosts": "Imported {{count}} hosts",

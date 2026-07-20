@@ -7,7 +7,7 @@ import { SearchAddon } from "@xterm/addon-search";
 import "@xterm/xterm/css/xterm.css";
 import { useThemeStore } from "@/stores/themeStore";
 import { useCommandStore } from "@/stores/commandStore";
-import { sshApi } from "@/lib/tauri";
+import { sshApi, extractErrorMessage } from "@/lib/tauri";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 interface TerminalProps {
@@ -88,8 +88,9 @@ export function Terminal({
           unlistenRef.current = unlisten;
         }
       } catch (err) {
+        const errorMsg = extractErrorMessage(err);
         console.error("Failed to start shell:", err);
-        term.writeln(`\x1b[1;31mError: Failed to start shell - ${err}\x1b[0m`);
+        term.writeln(`\x1b[1;31mError: Failed to start shell - ${errorMsg}\x1b[0m`);
       }
     },
     [sessionId],

@@ -53,7 +53,7 @@ impl std::fmt::Debug for HostConfig {
 
 fn default_port() -> u16 { 22 }
 fn default_auth_method() -> String { "password".into() }
-fn default_timeout() -> u64 { 30 }
+fn default_timeout() -> u64 { 10 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SshConfig {
@@ -113,7 +113,7 @@ impl SshConfig {
                         password: None,
                         identity_file: None,
                         identity_passphrase: None,
-                        timeout: 30,
+                        timeout: 10,
                         proxy_jump: None,
                         group: None,
                         tags: vec![],

@@ -262,6 +262,10 @@ impl SshClient {
                     return Ok(());
                 }
                 Err(e) => {
+                    log::warn!(
+                        "⚠️  Connection attempt failed for {}@{}: {}",
+                        self.config.user, self.config.host, e
+                    );
                     if !self.reconnect_config.enabled {
                         return Err(e);
                     }
@@ -290,10 +294,23 @@ impl SshClient {
         }
     }
 
-    /// 单次连接尝试
+    /// 单次连接尝试（带整体超时）
     async fn connect_once(&mut self) -> Result<()> {
         log::info!("🔌 Connecting to {}@{}:{}", self.config.user, self.config.host, self.config.port);
 
+        let timeout = Duration::from_secs(self.config.timeout.max(1));
+        tokio::time::timeout(timeout, self.connect_once_inner())
+            .await
+            .map_err(|_| {
+                Error::Ssh(format!(
+                    "连接 {}:{} 超时（{} 秒），请检查主机地址、端口和网络",
+                    self.config.host, self.config.port, self.config.timeout
+                ))
+            })?
+    }
+
+    /// 单次连接尝试内部逻辑
+    async fn connect_once_inner(&mut self) -> Result<()> {
         let config = russh::client::Config {
             inactivity_timeout: Some(Duration::from_secs(self.config.timeout)),
             preferred: Preferred {

@@ -33,7 +33,7 @@ pub use command::CommandResult;
 pub use config_parser::{SshConfig, HostConfig};
 pub use history::{CommandHistory, HistoryEntry};
 use audit::{AuditCategory, AuditFilter, AuditLog, AuditRecord, AuditStatus};
-use recording::{RecordingStore, TerminalRecording, TerminalRecordingSummary};
+pub use recording::{RecordingStore, TerminalRecording, TerminalRecordingSummary};
 use port_forward::{ForwardRule, PortForwardManager, RemoteForwardEvent};
 
 /// 应用状态：会话 + 自动补全 + 历史
@@ -105,24 +105,17 @@ pub async fn ssh_connect(
     state: State<'_, SshState>,
     config: HostConfig,
 ) -> Result<String> {
-    // #region debug-point A:block-on-entry
-    log::info!("[DEBUG] ssh_connect called for {}@{}:{}", config.user, config.host, config.port);
-    let start = Instant::now();
-    // #endregion
-
     // russh 连接 Future 非 Send，无法直接 await；放到独立线程中运行，
     // 既不阻塞 Tauri 主线程，也能正确返回连接结果。
     let state = state.inner().clone();
+    let cfg_for_blocking = config.clone();
     let result = tokio::task::spawn_blocking(move || {
         let rt = tokio::runtime::Runtime::new().map_err(|e| Error::Other(e.to_string()))?;
-        rt.block_on(ssh_connect_impl(&state, config))
+        rt.block_on(ssh_connect_impl(&state, cfg_for_blocking))
     })
     .await
     .map_err(|e| Error::Other(e.to_string()))?;
 
-    // #region debug-point A:block-on-exit
-    log::info!("[DEBUG] ssh_connect finished in {:?}", start.elapsed());
-    // #endregion
     result
 }
 
@@ -170,6 +163,7 @@ async fn ssh_connect_impl(state: &SshState, config: HostConfig) -> Result<String
         }
         Err(e) => {
             let error = e.to_string();
+            log::error!("❌ SSH connection failed for {}@{}:{}: {}", username, host, port, error);
             record_audit(
                 &state.audit,
                 AuditRecord::new(

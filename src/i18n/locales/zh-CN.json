@@ -123,6 +123,7 @@
     "connecting": "连接中...",
     "connectingTo": "正在连接 {{host}}...",
     "connectedTo": "已连接到 {{host}}",
+    "connectionFailed": "连接 {{host}} 失败：{{error}}",
     "vaultUnlocked": "连接库已解锁",
     "enterOldAndNewPassword": "请输入旧密码和新密码",
     "importedHosts": "已导入 {{count}} 个主机",

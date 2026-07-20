@@ -13,6 +13,39 @@ export interface InvokeOptions {
   errorMessage?: string;
 }
 
+export function extractErrorMessage(err: unknown): string {
+  if (err instanceof Error) return err.message;
+  if (typeof err === "string") return err;
+  if (err && typeof err === "object") {
+    const obj = err as Record<string, unknown>;
+    if (typeof obj.message === "string") return obj.message;
+    try {
+      return JSON.stringify(obj);
+    } catch {
+      return "Unknown error";
+    }
+  }
+  return String(err);
+}
+
+export function friendlySshError(err: unknown): string {
+  const raw = extractErrorMessage(err);
+  const msg = raw.toLowerCase();
+  if (msg.includes("os error 10060") || msg.includes("timed out") || msg.includes("time out") || msg.includes("没有正确答复") || msg.includes("连接") && msg.includes("超时")) {
+    return "连接超时，请检查主机地址、端口和网络是否正常";
+  }
+  if (msg.includes("connection refused") || msg.includes("os error 10061") || msg.includes("拒绝访问") || msg.includes("actively refused")) {
+    return "连接被拒绝，请检查端口是否正确或目标主机是否运行 SSH 服务";
+  }
+  if (msg.includes("auth") || msg.includes("authentication") || msg.includes("密码") || msg.includes("password")) {
+    return "认证失败，请检查用户名、密码或密钥";
+  }
+  if (msg.includes("host key") || msg.includes("known hosts") || msg.includes("fingerprint")) {
+    return "主机密钥验证失败";
+  }
+  return raw;
+}
+
 async function invokeToast<T>(
   cmd: string,
   args?: Record<string, unknown>,
@@ -23,7 +56,7 @@ async function invokeToast<T>(
   } catch (err) {
     if (!options?.silent) {
       const prefix = options?.errorMessage ? `${options.errorMessage}: ` : "";
-      const message = err instanceof Error ? err.message : String(err);
+      const message = extractErrorMessage(err);
       toast.error(`${prefix}${message}`);
     }
     throw err;
@@ -60,7 +93,7 @@ export function listenSshError(
 
 export const sshApi = {
   connect: (config: SshConnectConfig) =>
-    invokeToast<string>("ssh_connect", { config }),
+    invokeToast<string>("ssh_connect", { config }, { silent: true }),
   disconnect: (sessionId: string) =>
     invokeToast<void>("ssh_disconnect", { sessionId }),
   execute: (sessionId: string, command: string) =>
