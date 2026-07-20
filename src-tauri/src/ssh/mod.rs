@@ -109,6 +109,10 @@ pub async fn ssh_connect(
     // 既不阻塞 Tauri 主线程，也能正确返回连接结果。
     let state = state.inner().clone();
     let cfg_for_blocking = config.clone();
+    log::debug!(
+        "[ssh_connect] offloading connection to blocking thread for {}@{}:{}",
+        cfg_for_blocking.user, cfg_for_blocking.host, cfg_for_blocking.port
+    );
     let result = tokio::task::spawn_blocking(move || {
         let rt = tokio::runtime::Runtime::new().map_err(|e| Error::Other(e.to_string()))?;
         rt.block_on(ssh_connect_impl(&state, cfg_for_blocking))
@@ -140,9 +144,16 @@ async fn ssh_connect_impl(state: &SshState, config: HostConfig) -> Result<String
     )
     .await;
 
+    log::info!("[ssh_connect] creating session for {}@{}:{}", username, host, port);
+    let create_started = Instant::now();
     match state.sessions.create(config).await {
         Ok(session) => {
             let session_id = session.id().to_string();
+            log::info!(
+                "[ssh_connect] session created in {}ms: {}",
+                create_started.elapsed().as_millis(),
+                session_id
+            );
             record_audit(
                 &state.audit,
                 AuditRecord::new(
@@ -163,7 +174,10 @@ async fn ssh_connect_impl(state: &SshState, config: HostConfig) -> Result<String
         }
         Err(e) => {
             let error = e.to_string();
-            log::error!("❌ SSH connection failed for {}@{}:{}: {}", username, host, port, error);
+            log::error!(
+                "❌ SSH connection failed for {}@{}:{} after {}ms: {}",
+                username, host, port, create_started.elapsed().as_millis(), error
+            );
             record_audit(
                 &state.audit,
                 AuditRecord::new(

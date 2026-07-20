@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Instant;
 use tokio::sync::{Mutex, RwLock};
 use std::sync::Mutex as StdMutex;
 use uuid::Uuid;
@@ -86,12 +87,30 @@ impl SessionManager {
         let username = config.user.clone();
         let now = chrono::Utc::now().timestamp_millis();
 
+        log::info!(
+            "[session:{}] creating session for {}@{}:{}",
+            id, username, host, config.port
+        );
+        let started = Instant::now();
+
         let mut client = SshClient::new(config);
         client.set_session_id(id.clone());
         if let Some(tx) = self.forward_event_tx.lock().unwrap().clone() {
             client.set_forward_event_tx(tx);
         }
-        client.connect().await?;
+        client.connect().await.map_err(|e| {
+            log::error!(
+                "[session:{}] failed to connect {}@{}:{} after {}ms: {}",
+                id, username, host, client.config().port, started.elapsed().as_millis(), e
+            );
+            e
+        })?;
+
+        log::info!(
+            "[session:{}] session established in {}ms",
+            id,
+            started.elapsed().as_millis()
+        );
 
         let client = Arc::new(Mutex::new(client));
         let session = SshSession {

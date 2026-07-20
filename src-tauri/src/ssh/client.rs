@@ -7,7 +7,7 @@
 //! - 主机密钥验证（TOFU + 持久化）
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, Mutex};
 use russh::{
     client::{AuthResult, Handle},
@@ -297,22 +297,53 @@ impl SshClient {
     /// 单次连接尝试（带整体超时）
     async fn connect_once(&mut self) -> Result<()> {
         log::info!("🔌 Connecting to {}@{}:{}", self.config.user, self.config.host, self.config.port);
-
         let timeout = Duration::from_secs(self.config.timeout.max(1));
-        tokio::time::timeout(timeout, self.connect_once_inner())
-            .await
-            .map_err(|_| {
-                Error::Ssh(format!(
+        log::debug!("⏱️  connection timeout set to {}s", timeout.as_secs());
+
+        let started = Instant::now();
+        match tokio::time::timeout(timeout, self.connect_once_inner()).await {
+            Ok(result) => {
+                log::info!(
+                    "✅ Connected to {} (elapsed {}ms)",
+                    self.config.host,
+                    started.elapsed().as_millis()
+                );
+                result
+            }
+            Err(_) => {
+                log::error!(
+                    "⏱️  Connection timeout for {}@{}:{} after {}ms (timeout {}s)",
+                    self.config.user,
+                    self.config.host,
+                    self.config.port,
+                    started.elapsed().as_millis(),
+                    timeout.as_secs()
+                );
+                Err(Error::Ssh(format!(
                     "连接 {}:{} 超时（{} 秒），请检查主机地址、端口和网络",
                     self.config.host, self.config.port, self.config.timeout
-                ))
-            })?
+                )))
+            }
+        }
     }
 
     /// 单次连接尝试内部逻辑
     async fn connect_once_inner(&mut self) -> Result<()> {
+        let started = Instant::now();
+        let timeout_secs = self.config.timeout.max(1);
+        log::debug!(
+            "[{}] building russh config (inactivity_timeout={}s, kex={:?})",
+            self.config.host,
+            timeout_secs,
+            &[
+                "curve25519-sha256",
+                "curve25519-sha256@libssh.org",
+                "diffie-hellman-group14-sha256",
+            ][..]
+        );
+
         let config = russh::client::Config {
-            inactivity_timeout: Some(Duration::from_secs(self.config.timeout)),
+            inactivity_timeout: Some(Duration::from_secs(timeout_secs)),
             preferred: Preferred {
                 kex: std::borrow::Cow::Owned(vec![
                     kex::Name::try_from("curve25519-sha256").unwrap(),
@@ -323,7 +354,6 @@ impl SshClient {
             },
             ..Default::default()
         };
-
         let config = Arc::new(config);
 
         // 加载已知主机（TOFU 持久化）
@@ -341,33 +371,101 @@ impl SshClient {
         };
 
         let addr = format!("{}:{}", self.config.host, self.config.port);
-        let mut handle = russh::client::connect(config, addr, handler).await?;
+        log::debug!("[{}] starting TCP/SSH handshake to {}", self.config.host, addr);
+        let mut handle = russh::client::connect(config, addr, handler).await.map_err(|e| {
+            log::error!(
+                "[{}] SSH handshake failed after {}ms: {}",
+                self.config.host,
+                started.elapsed().as_millis(),
+                e
+            );
+            Error::Ssh(format!("SSH handshake failed: {}", e))
+        })?;
+        log::debug!(
+            "[{}] SSH handshake completed in {}ms",
+            self.config.host,
+            started.elapsed().as_millis()
+        );
 
-        // 认证
+        log::info!(
+            "[{}] authenticating user '{}' via {}",
+            self.config.host,
+            self.config.user,
+            self.config.auth_method
+        );
+        let auth_started = Instant::now();
         let authenticated = match self.config.auth_method.as_str() {
             "password" => {
-                let password = self.config.password.as_deref().unwrap_or("");
-                handle.authenticate_password(&self.config.user, password).await?
+                let has_password = self
+                    .config
+                    .password
+                    .as_ref()
+                    .map(|p| !p.is_empty())
+                    .unwrap_or(false);
+                log::debug!(
+                    "[{}] trying password authentication (password_provided={})",
+                    self.config.host, has_password
+                );
+                handle
+                    .authenticate_password(&self.config.user, self.config.password.as_deref().unwrap_or(""))
+                    .await
+                    .map_err(|e| Error::Ssh(format!("Password authentication failed: {}", e)))
             }
             "publickey" => {
-                let key_path = self.config.identity_file.as_deref()
-                    .ok_or_else(|| Error::SshAuth("No identity file specified".into()))?;
+                let key_path = self.config.identity_file.as_deref().ok_or_else(|| {
+                    Error::SshAuth("No identity file specified".into())
+                })?;
+                log::debug!(
+                    "[{}] trying publickey authentication with key '{}'",
+                    self.config.host, key_path
+                );
                 let key = load_private_key(key_path, self.config.identity_passphrase.as_deref())?;
                 let key_with_alg = PrivateKeyWithHashAlg::new(Arc::new(key), None);
-                handle.authenticate_publickey(&self.config.user, key_with_alg).await?
+                handle
+                    .authenticate_publickey(&self.config.user, key_with_alg)
+                    .await
+                    .map_err(|e| Error::Ssh(format!("Public key authentication failed: {}", e)))
             }
             "agent" => {
-                authenticate_with_agent(&mut handle, &self.config.user).await?
+                log::debug!("[{}] trying SSH agent authentication", self.config.host);
+                authenticate_with_agent(&mut handle, &self.config.user).await
             }
-            _ => return Err(Error::SshAuth(format!("Unknown auth method: {}", self.config.auth_method))),
-        };
+            method => {
+                log::error!("[{}] unknown auth method '{}'", self.config.host, method);
+                return Err(Error::SshAuth(format!("Unknown auth method: {}", method)));
+            }
+        }
+        .map_err(|e| {
+            log::error!(
+                "[{}] authentication error after {}ms: {}",
+                self.config.host,
+                auth_started.elapsed().as_millis(),
+                e
+            );
+            Error::SshAuth(format!("Authentication failed: {}", e))
+        })?;
 
         if !authenticated.success() {
+            log::error!(
+                "[{}] authentication failed (method={}) after {}ms",
+                self.config.host,
+                self.config.auth_method,
+                auth_started.elapsed().as_millis()
+            );
             return Err(Error::SshAuth("Authentication failed".into()));
         }
+        log::info!(
+            "[{}] authentication succeeded in {}ms",
+            self.config.host,
+            auth_started.elapsed().as_millis()
+        );
 
         self.handle = Some(handle);
-        log::info!("✅ Connected to {}", self.config.host);
+        log::info!(
+            "[{}] connection fully established in {}ms",
+            self.config.host,
+            started.elapsed().as_millis()
+        );
         Ok(())
     }
 
