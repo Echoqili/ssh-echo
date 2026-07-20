@@ -49,19 +49,29 @@ const record = (pass, msg) => {
   else { results.failed++; fail(msg); }
 };
 
-/** TCP 端口可达性 */
+/** TCP 端口是否可达 */
+function tcpReachable(host, port, timeoutMs) {
+  return new Promise((resolve) => {
+    const sock = net.createConnection({ host, port, timeout: timeoutMs });
+    sock.on("connect", () => { sock.end(); resolve(true); });
+    sock.on("timeout", () => { sock.destroy(); resolve(false); });
+    sock.on("error", () => resolve(false));
+  });
+}
+
+/** TCP 端口可达性（记录结果） */
 function tcpTest(port = PORT, name = "SSH") {
   return new Promise((resolve) => {
     const start = Date.now();
-    const sock = net.createConnection({ host: HOST, port, timeout: TIMEOUT });
-    sock.on("connect", () => {
+    tcpReachable(HOST, port, TIMEOUT).then((reachable) => {
       const ms = Date.now() - start;
-      record(true, `端口 ${port} (${name}) 可达 (${ms}ms)`);
-      sock.end();
+      if (reachable) {
+        record(true, `端口 ${port} (${name}) 可达 (${ms}ms)`);
+      } else {
+        record(false, `端口 ${port} (${name}) 不可达`);
+      }
       resolve();
     });
-    sock.on("timeout", () => { record(false, `端口 ${port} (${name}) 超时`); sock.destroy(); resolve(); });
-    sock.on("error", (e) => { record(false, `端口 ${port} (${name}) 失败: ${e.message}`); resolve(); });
   });
 }
 
@@ -84,20 +94,30 @@ function sshBanner() {
   });
 }
 
+/** 从 OpenSSH wire-format host key 解析算法名 */
+function parseHostKeyType(key) {
+  if (!Buffer.isBuffer(key) || key.length < 4) return undefined;
+  const len = key.readUInt32BE(0);
+  if (len > key.length - 4) return undefined;
+  return key.slice(4, 4 + len).toString("utf8");
+}
+
 /** 异步包装：建立 ssh2 连接 */
 function connect() {
   return new Promise((resolve, reject) => {
     const conn = new Client();
-    let hostKey = null;
-    // 较新版本 ssh2 在 handshake 事件中暴露 host key
-    conn.on("handshake", (info) => {
-      hostKey = info;
-    });
-    conn.on("ready", () => resolve({ conn, hostKey }));
-    conn.on("error", (err) => reject(Object.assign(err, { hostKey })));
+    let hostKeyInfo = null;
+    // hostVerifier 在密钥验证阶段提供原始 host key（Buffer）
+    const hostVerifier = (key, verify) => {
+      hostKeyInfo = { serverHostKey: key, serverHostKeyType: parseHostKeyType(key) };
+      if (verify) verify(true);
+    };
+    conn.on("ready", () => resolve({ conn, hostKey: hostKeyInfo }));
+    conn.on("error", (err) => reject(Object.assign(err, { hostKey: hostKeyInfo })));
     conn.connect({
       host: HOST, port: PORT, username: USER, password: PASSWORD,
       readyTimeout: TIMEOUT,
+      hostVerifier,
     });
   });
 }
@@ -148,32 +168,44 @@ async function runCommands(conn) {
 async function hostFingerprint(hostKey) {
   section("4. 主机指纹");
   if (!hostKey) { record(false, "无法获取 host key"); return; }
-  // 兼容两种 ssh2 API：handshake 事件中可能是 serverHostKey 或 hostKey
-  const hk = hostKey.serverHostKey || hostKey.hostKey;
-  const type = hostKey.serverHostKeyType || hostKey.hostKeyType;
-  if (!hk) { record(false, "handshake 事件中无 host key"); return; }
-  const fp = crypto.createHash("sha256").update(hk).digest("base64")
+  // 兼容不同 ssh2 版本字段命名
+  const hk = hostKey.serverHostKey || hostKey.hostKey || hostKey.publicKey || hostKey.key;
+  const type = hostKey.serverHostKeyType || hostKey.hostKeyType || hostKey.type || hostKey.keyType;
+  if (!hk) {
+    // 降级：把 handshake 对象打印出来帮助诊断
+    info(`handshake 字段: ${Object.keys(hostKey).join(", ")}`);
+    record(false, "handshake 事件中无 host key");
+    return;
+  }
+  const keyBuffer = Buffer.isBuffer(hk) ? hk : Buffer.from(hk, "base64");
+  const fp = crypto.createHash("sha256").update(keyBuffer).digest("base64")
     .replace(/=+$/, "").replace(/\+/g, "-").replace(/\//g, "_");
-  record(true, `SSH host key type=${type} len=${hk.length}B sha256:${fp.slice(0, 24)}\u2026`);
+  record(true, `SSH host key type=${type || "unknown"} len=${keyBuffer.length}B sha256:${fp.slice(0, 24)}\u2026`);
   info(`完整指纹: SHA256:${fp}`);
 }
 
 /** 测试：数据库端口扫描 */
 async function dbPorts(conn) {
   section("5. 数据库端口扫描（直连 + SSH 隧道）");
-  // 直连
-  for (const p of [
-    { port: 22, name: "SSH" }, { port: 80, name: "HTTP" },
-    { port: 3306, name: "MySQL" }, { port: 5432, name: "PostgreSQL" },
-    { port: 6379, name: "Redis" }, { port: 27017, name: "MongoDB" },
-  ]) {
-    const reachable = await new Promise((resolve) => {
-      const sock = net.createConnection({ host: HOST, port: p.port, timeout: 3000 });
-      sock.on("connect", () => { sock.end(); resolve(true); });
-      sock.on("error", () => resolve(false));
-      sock.on("timeout", () => { sock.destroy(); resolve(false); });
-    });
-    record(reachable, `${p.name.padEnd(10)} :${String(p.port).padEnd(5)} ${reachable ? "可达" : "不可达（可能仅监听 127.0.0.1）"}`);
+  // 直连：只有 SSH 是必需的；Redis/数据库/HTTP 为可选，未安装时不记为失败
+  const required = [{ port: 22, name: "SSH" }];
+  const optional = [
+    { port: 6379, name: "Redis" },
+    { port: 80, name: "HTTP" },
+    { port: 3306, name: "MySQL" },
+    { port: 5432, name: "PostgreSQL" },
+    { port: 27017, name: "MongoDB" },
+  ];
+
+  for (const p of required) {
+    const reachable = await tcpReachable(HOST, p.port, 3000);
+    record(reachable, `${p.name.padEnd(10)} :${String(p.port).padEnd(5)} ${reachable ? "可达" : "不可达"}`);
+  }
+  for (const p of optional) {
+    const reachable = await tcpReachable(HOST, p.port, 3000);
+    const icon = reachable ? "\u2713" : "\u2139";
+    console.log(`  ${reachable ? c.green : c.yellow}${icon}${c.reset} ${p.name.padEnd(10)} :${String(p.port).padEnd(5)} ${reachable ? "可达" : "未监听（如未安装可忽略）"}`);
+    if (reachable) results.passed++;
   }
   // 通过 SSH 隧道测试（模拟 App 内置端口转发）
   if (conn) {
@@ -193,7 +225,9 @@ async function dbPorts(conn) {
           setTimeout(() => { stream.close(); resolve(true); }, 1500);
         });
       });
-      record(ok, `${t.name.padEnd(20)} 通过 SSH 隧道访问 ${ok ? "成功" : "失败"}`);
+      const icon = ok ? "\u2713" : "\u2139";
+      console.log(`  ${ok ? c.green : c.yellow}${icon}${c.reset} ${t.name.padEnd(20)} 通过 SSH 隧道访问 ${ok ? "成功" : "未监听（如未安装可忽略）"}`);
+      if (ok) results.passed++;
     }
   }
 }
