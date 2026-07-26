@@ -2,11 +2,114 @@
 
 > 跨日协作笔记：当前进度、待办、上下文，第二天可以直接从这里接着干。
 >
-> 最近更新：2026-07-20（周一）
+> 最近更新：2026-07-26（周日）
 
 ---
 
-## 最新更新（2026-07-20）
+## 最新更新（2026-07-26）
+
+- 当前版本：`v1.1.6`（已通过 sync_version.py 管理）。
+- 新增 PostgreSQL 数据库连接支持，补齐功能缺口分析中的高优先级项。
+- 测试现状：
+  - `cargo test --lib`：37 passed
+  - `pnpm test:unit`：76 passed
+  - `pnpm type-check`：✓
+  - `pnpm lint`：✓（5 个预存在的警告，与本次修改无关）
+
+---
+
+## 21. PostgreSQL 数据库支持 (2026-07-26) ✅
+
+> 目标：将数据库模块从仅支持 MySQL 扩展为支持 MySQL + PostgreSQL，解决 gap-analysis 中的高优先级缺口。
+
+### 21.1 后端改动
+
+**文件**：[src-tauri/src/db/mod.rs](file:///d:/pyworkplace/ssh-echo/src-tauri/src/db/mod.rs)
+
+- **驱动注册**：在 `register_commands` 中调用 `sqlx::any::install_default_drivers()`，注册 MySQL + PostgreSQL 驱动
+- **连接池类型**：`sqlx::MySqlPool` → `sqlx::AnyPool`，支持多数据库类型
+- **连接创建**：`MySqlPoolOptions` → `AnyPool::connect`
+- **连接 URL 构建**：`build_connection_url` 根据 `DbType` 生成对应 scheme（`mysql://` / `postgres://`）和默认端口（3306 / 5432）
+- **列出数据库**：`db_list_databases` 根据数据库类型执行不同 SQL
+  - MySQL：`SHOW DATABASES`
+  - PostgreSQL：`SELECT datname::text FROM pg_database WHERE datistemplate = false AND datallowconn = true`
+- **列出表**：`db_list_tables` 根据数据库类型查询 `information_schema`
+  - MySQL：`USE database` + `information_schema.TABLES`
+  - PostgreSQL：`information_schema.tables` + `pg_class` JOIN，所有列显式 `::text` cast（sqlx::Any 不支持 Postgres Name 类型）
+- **描述表结构**：`db_describe_table` 根据数据库类型查询列信息
+  - PostgreSQL 通过 `key_column_usage` + `table_constraints` 识别主键
+  - 所有列名加 `columns.` 前缀避免 JOIN 歧义，所有返回列显式 `::text` cast
+- **连接 ID 获取**：`mysql_connection_id` → `connection_id`，支持 `CONNECTION_ID()`（MySQL）和 `pg_backend_pid()`（PostgreSQL），返回类型改为 `i64`（PostgreSQL pid 是 INTEGER）
+- **查询取消**：`db_cancel_query` 支持 PostgreSQL 的 `pg_cancel_backend(pid)`
+
+**文件**：[src-tauri/Cargo.toml](file:///d:/pyworkplace/ssh-echo/src-tauri/Cargo.toml)
+
+- sqlx features 添加 `"postgres", "any"`
+- 默认 features 添加 `db-postgres`
+
+### 21.2 前端改动
+
+**文件**：[src/pages/DatabasePage.tsx](file:///d:/pyworkplace/ssh-echo/src/pages/DatabasePage.tsx)
+
+- PostgreSQL 选项从 `disabled` 改为可选择
+
+### 21.3 集成测试
+
+**文件**：[src-tauri/tests/postgres_integration.rs](file:///d:/pyworkplace/ssh-echo/src-tauri/tests/postgres_integration.rs)
+
+新增 8 个 PostgreSQL 集成测试，覆盖完整数据库操作链路：
+- `test_postgres_connection_url_builder` - URL 构建
+- `test_postgres_real_connect` - 真实连接 + Ping + pg_backend_pid()
+- `test_postgres_list_databases` - 数据库列表
+- `test_postgres_list_tables` - 表列表
+- `test_postgres_describe_table` - 表结构（含主键识别）
+- `test_postgres_select_users` - SELECT 查询
+- `test_postgres_select_products` - SELECT 查询（含 Numeric 类型）
+- `test_postgres_insert_and_rollback` - INSERT + 事务回滚
+
+### 21.4 真实环境验证（VM 192.168.58.130）
+
+在 VM 130 上部署 PostgreSQL 14.23，创建 `sshecho` 用户和数据库，灌入测试数据：
+- users 表：5 行（alice, bob, charlie, david, eve）
+- products 表：5 行（Laptop, Mouse, Keyboard, Monitor, Headphone）
+- orders 表：9 行
+
+**集成测试结果**（全部通过）：
+
+```
+running 8 tests
+test test_postgres_connection_url_builder ... ok
+test test_postgres_describe_table ... ok
+test test_postgres_insert_and_rollback ... ok
+test test_postgres_list_databases ... ok
+test test_postgres_list_tables ... ok
+test test_postgres_real_connect ... ok
+test test_postgres_select_products ... ok
+test test_postgres_select_users ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored
+```
+
+### 21.5 全量测试验证
+
+| 测试 | 结果 |
+|------|------|
+| Rust 单元测试 | 37 passed, 1 ignored |
+| Rust PostgreSQL 集成测试 | 8 passed |
+| 前端单元测试 | 76 passed |
+| TypeScript 类型检查 | ✓ |
+
+### 21.6 关键技术点
+
+1. **sqlx::any 驱动注册**：sqlx 0.8 的 `AnyPool` 需要显式调用 `install_default_drivers()` 注册驱动，否则报 "No drivers installed" 错误
+2. **PostgreSQL Name 类型**：sqlx::Any 不支持 PostgreSQL 的 `Name` 类型（`datname`, `table_name` 等），需要显式 `::text` cast
+3. **PostgreSQL Numeric 类型**：sqlx::Any 不支持 `Numeric` 类型，查询时需要 `::text` cast
+4. **JOIN 列名歧义**：`information_schema` 多表 JOIN 时，`column_name` 等列名在多张表中存在，需要加表前缀消除歧义
+5. **pg_backend_pid() 返回类型**：返回 `INTEGER`，需要用 `i64` 接收而非 `String`
+
+---
+
+## 22. 最新更新（2026-07-20）
 
 - 当前版本：`v1.1.5`（已通过 sync_version.py 管理）。
 - 用 VM `192.168.58.130`（licco/licco123）和 `192.168.58.131`（licco2/licco123）搭建了真实 SSH 测试环境。

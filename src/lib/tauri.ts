@@ -490,7 +490,15 @@ export interface ImportResult {
 
 // ============= Database Types =============
 
-export type DbType = "mysql" | "postgresql" | "sqlite" | "mongodb" | "redis";
+export type DbType =
+  | "mysql"
+  | "postgresql"
+  | "oscar"
+  | "sqlite"
+  | "mongodb"
+  | "redis"
+  | "influxdb"
+  | "oracle";
 
 /** SSH 隧道配置（用于通过跳板机连接内网 DB） */
 export interface SshTunnelConfig {

@@ -966,18 +966,12 @@ function ConnectionDialog({
                 className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus:border-primary"
               >
                 <option value="mysql">MySQL</option>
-                <option value="postgresql" disabled>
-                  PostgreSQL (v0.5)
-                </option>
-                <option value="sqlite" disabled>
-                  SQLite (v0.5)
-                </option>
-                <option value="redis" disabled>
-                  Redis (v0.5)
-                </option>
-                <option value="mongodb" disabled>
-                  MongoDB (v0.5)
-                </option>
+                <option value="postgresql">PostgreSQL</option>
+                <option value="oscar">Oscar (神通)</option>
+                <option value="redis">Redis</option>
+                <option value="mongodb">MongoDB</option>
+                <option value="influxdb">InfluxDB</option>
+                <option value="oracle" disabled>Oracle (暂未集成)</option>
               </select>
             </div>
           </div>

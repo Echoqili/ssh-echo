@@ -77,8 +77,9 @@ impl CancelRegistry {
 pub fn cancel_command(db_type: DbType, backend_pid: &str) -> String {
     match db_type {
         DbType::MySQL => format!("KILL QUERY {};", backend_pid),
-        DbType::PostgreSQL => {
+        DbType::PostgreSQL | DbType::Oscar => {
             // pg_cancel_backend 优雅取消，pg_terminate_backend 强制
+            // Oscar 兼容 PG 协议，沿用同一命令
             format!("SELECT pg_cancel_backend({});", backend_pid)
         }
         DbType::MongoDB => {
@@ -93,6 +94,15 @@ pub fn cancel_command(db_type: DbType, backend_pid: &str) -> String {
             // Redis CLIENT KILL
             format!("CLIENT KILL ID {}", backend_pid)
         }
+        DbType::InfluxDB => {
+            // InfluxDB HTTP API 无主动取消；通过 reqwest 超时控制
+            String::new()
+        }
+        DbType::Oracle => {
+            // Oracle: ALTER SYSTEM KILL SESSION 'sid,serial#'
+            // backend_pid 格式约定为 "sid,serial#"
+            format!("ALTER SYSTEM KILL SESSION '{}'", backend_pid)
+        }
     }
 }
 
@@ -100,9 +110,12 @@ fn db_type_str(t: DbType) -> &'static str {
     match t {
         DbType::MySQL => "MySQL",
         DbType::PostgreSQL => "PostgreSQL",
+        DbType::Oscar => "Oscar",
         DbType::MongoDB => "MongoDB",
         DbType::SQLite => "SQLite",
         DbType::Redis => "Redis",
+        DbType::InfluxDB => "InfluxDB",
+        DbType::Oracle => "Oracle",
     }
 }
 

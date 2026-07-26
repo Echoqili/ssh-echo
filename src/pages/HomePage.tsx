@@ -24,7 +24,7 @@ import {
 } from "lucide-react";
 import { useSessionStore, type Session } from "@/stores/sessionStore";
 import { useConnectionStore } from "@/stores/connectionStore";
-import { sshApi, extractErrorMessage, friendlySshError, type SshConnectConfig, type SavedConnection } from "@/lib/tauri";
+import { sshApi, friendlySshError, type SshConnectConfig, type SavedConnection } from "@/lib/tauri";
 import { uuid } from "@/lib/utils";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";

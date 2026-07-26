@@ -49,7 +49,7 @@ futures = "0.3"
 async-trait = "0.1"
 
 # 数据库驱动（feature gated，减小默认体积）
-sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "sqlite", "mysql"], optional = true }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "sqlite", "mysql", "postgres", "any"], optional = true }
 redis = { version = "0.27", default-features = false, features = ["tokio-comp", "connection-manager"], optional = true }
 mongodb = { version = "3.1", optional = true }
 
@@ -98,20 +98,22 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 nom = "7.1"
 
 [features]
-default = ["custom-protocol", "keyring", "db-mysql"]
+default = ["custom-protocol", "keyring", "db-mysql", "db-postgres", "db-redis", "db-mongodb", "db-influxdb"]
 # Tauri 协议支持
 custom-protocol = ["tauri/custom-protocol"]
 
 # 可选功能 - 用户按需启用
-## 数据库：MySQL/PostgreSQL（+~3MB）
+## 数据库：MySQL/PostgreSQL/Oscar（+~3MB）
 db-mysql = ["dep:sqlx", "sqlx/mysql"]
 db-postgres = ["dep:sqlx", "sqlx/postgres"]
 ## 数据库：Redis（+~1MB）
 db-redis = ["dep:redis"]
 ## 数据库：MongoDB（+~1.5MB）
 db-mongodb = ["dep:mongodb"]
+## 数据库：InfluxDB（复用 reqwest，无新增依赖）
+db-influxdb = []
 ## 全部数据库（开发用）
-db-all = ["db-mysql", "db-postgres", "db-redis", "db-mongodb"]
+db-all = ["db-mysql", "db-postgres", "db-redis", "db-mongodb", "db-influxdb"]
 ## 系统托盘（+~500KB）
 tray = ["dep:notify-rust"]
 ## MCP 服务器
