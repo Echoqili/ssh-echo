@@ -971,7 +971,7 @@ function ConnectionDialog({
                 <option value="redis">Redis</option>
                 <option value="mongodb">MongoDB</option>
                 <option value="influxdb">InfluxDB</option>
-                <option value="oracle" disabled>Oracle (暂未集成)</option>
+                <option value="oracle">Oracle</option>
               </select>
             </div>
           </div>

@@ -85,6 +85,9 @@ vitest.config.js.map
 # Downloaded dev toolchain archives
 downloads/
 
+# Oracle Instant Client (local dev dependency)
+oracle-client/
+
 # Local lockfile (project uses pnpm-lock.yaml)
 package-lock.json
 

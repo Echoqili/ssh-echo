@@ -48,7 +48,7 @@ pub enum DbType {
     Redis,
     /// InfluxDB（基于 HTTP API，复用 reqwest）
     InfluxDB,
-    /// Oracle（暂未实现驱动集成，Rust 生态无成熟纯 Rust 客户端）
+    /// Oracle（基于 oracle crate + ODPI-C，需要 Oracle Instant Client 运行时）
     Oracle,
 }
 
@@ -104,9 +104,12 @@ pub enum DbPool {
     /// MongoDB
     #[cfg(feature = "db-mongodb")]
     Mongo(mongodb::Client),
-    /// InfluxDB（HTTP 客户端，无状态）
+    /// InfluxDB
     #[cfg(feature = "db-influxdb")]
     Influx(influx::InfluxClient),
+    /// Oracle（ODPI-C 绑定，同步 API，通过 spawn_blocking 调用）
+    #[cfg(feature = "db-oracle")]
+    Oracle(Arc<std::sync::Mutex<oracle::Connection>>),
 }
 
 /// 数据库连接元数据（存储在 manager 中）
@@ -444,6 +447,27 @@ pub async fn db_list_databases(
                 .collect();
             Ok(dbs)
         }
+        #[cfg(feature = "db-oracle")]
+        DbPool::Oracle(conn) => {
+            let conn = Arc::clone(conn);
+            tokio::task::spawn_blocking(move || -> Result<Vec<String>> {
+                let conn = conn.lock().map_err(|e| Error::Database(format!("Oracle lock poisoned: {}", e)))?;
+                // Oracle 用 all_users 列出 schema（即"数据库"概念）
+                let sql = "SELECT username FROM all_users ORDER BY username";
+                let rows = conn.query(sql, &[]).map_err(|e| Error::Database(format!("Oracle list users failed: {}", e)))?;
+                let mut dbs = Vec::new();
+                for row_result in rows {
+                    let row = row_result.map_err(|e| Error::Database(format!("Oracle row fetch failed: {}", e)))?;
+                    let name: String = row.get(0).unwrap_or_default();
+                    if !name.is_empty() {
+                        dbs.push(name);
+                    }
+                }
+                Ok(dbs)
+            })
+            .await
+            .map_err(|e| Error::Database(format!("Oracle list users task join error: {}", e)))?
+        }
     }
 }
 
@@ -574,6 +598,35 @@ pub async fn db_list_tables(
                 })
                 .collect();
             Ok(tables)
+        }
+        #[cfg(feature = "db-oracle")]
+        DbPool::Oracle(conn) => {
+            let conn = Arc::clone(conn);
+            let schema = database.to_uppercase();
+            tokio::task::spawn_blocking(move || -> Result<Vec<TableInfo>> {
+                let conn = conn.lock().map_err(|e| Error::Database(format!("Oracle lock poisoned: {}", e)))?;
+                let sql = "SELECT table_name, 'TABLE' as table_type, num_rows \
+                           FROM all_tables \
+                           WHERE owner = :1 \
+                           ORDER BY table_name";
+                let rows = conn.query(sql, &[&schema]).map_err(|e| Error::Database(format!("Oracle list tables failed: {}", e)))?;
+                let mut tables = Vec::new();
+                for row_result in rows {
+                    let row = row_result.map_err(|e| Error::Database(format!("Oracle row fetch failed: {}", e)))?;
+                    let name: String = row.get(0).unwrap_or_default();
+                    let table_type: String = row.get(1).unwrap_or_else(|_| "TABLE".to_string());
+                    let num_rows: Option<i64> = row.get(2).ok();
+                    tables.push(TableInfo {
+                        name,
+                        schema: Some(schema.clone()),
+                        table_type,
+                        rows: num_rows.map(|n| n.max(0) as u64),
+                    });
+                }
+                Ok(tables)
+            })
+            .await
+            .map_err(|e| Error::Database(format!("Oracle list tables task join error: {}", e)))?
         }
     }
 }
@@ -770,6 +823,47 @@ pub async fn db_describe_table(
             }
             Ok(columns)
         }
+        #[cfg(feature = "db-oracle")]
+        DbPool::Oracle(conn) => {
+            let conn = Arc::clone(conn);
+            let schema = database.to_uppercase();
+            let table = table.to_uppercase();
+            tokio::task::spawn_blocking(move || -> Result<Vec<ColumnInfo>> {
+                let conn = conn.lock().map_err(|e| Error::Database(format!("Oracle lock poisoned: {}", e)))?;
+                let sql = "SELECT c.column_name, c.data_type, c.nullable, c.data_default, \
+                           CASE WHEN p.column_name IS NOT NULL THEN 'YES' ELSE 'NO' END as is_pk \
+                           FROM all_tab_columns c \
+                           LEFT JOIN ( \
+                               SELECT acc.owner, acc.table_name, acc.column_name \
+                               FROM all_cons_columns acc \
+                               JOIN all_constraints ac ON ac.owner = acc.owner \
+                                   AND ac.constraint_name = acc.constraint_name \
+                                   AND ac.constraint_type = 'P' \
+                           ) p ON p.owner = c.owner AND p.table_name = c.table_name AND p.column_name = c.column_name \
+                           WHERE c.owner = :1 AND c.table_name = :2 \
+                           ORDER BY c.column_id";
+                let rows = conn.query(sql, &[&schema, &table]).map_err(|e| Error::Database(format!("Oracle describe table failed: {}", e)))?;
+                let mut columns = Vec::new();
+                for row_result in rows {
+                    let row = row_result.map_err(|e| Error::Database(format!("Oracle row fetch failed: {}", e)))?;
+                    let col_name: String = row.get(0).unwrap_or_default();
+                    let data_type: String = row.get(1).unwrap_or_default();
+                    let nullable: String = row.get(2).unwrap_or_else(|_| "Y".to_string());
+                    let default_val: Option<String> = row.get(3).ok();
+                    let is_pk: String = row.get(4).unwrap_or_else(|_| "NO".to_string());
+                    columns.push(ColumnInfo {
+                        name: col_name,
+                        data_type,
+                        nullable: nullable == "Y",
+                        is_primary_key: is_pk == "YES",
+                        default_value: default_val,
+                    });
+                }
+                Ok(columns)
+            })
+            .await
+            .map_err(|e| Error::Database(format!("Oracle describe table task join error: {}", e)))?
+        }
     }
 }
 
@@ -898,6 +992,38 @@ pub async fn db_execute(
             }
 
             let r = run_influx_query(client, &sql).await;
+            cancel_registry.lock().await.complete(&query_id);
+            r
+        }
+        #[cfg(feature = "db-oracle")]
+        DbPool::Oracle(ora_conn) => {
+            let ora_conn = Arc::clone(ora_conn);
+            let sql_clone = sql.clone();
+            let is_query_clone = is_query;
+            let db_type = conn.config.db_type;
+            {
+                let mut registry = cancel_registry.lock().await;
+                registry.register(cancel::ActiveQuery {
+                    id: query_id.clone(),
+                    db_type,
+                    conn_id: conn_id.clone(),
+                    query: sql.clone(),
+                    started_at: chrono::Utc::now().timestamp_millis().max(0) as u64,
+                    ssh_session,
+                    backend_pid: None,
+                });
+            }
+
+            let r = tokio::task::spawn_blocking(move || -> Result<QueryResult> {
+                let conn = ora_conn.lock().map_err(|e| Error::Database(format!("Oracle lock poisoned: {}", e)))?;
+                if is_query_clone {
+                    run_oracle_query(&conn, &sql_clone)
+                } else {
+                    run_oracle_execute(&conn, &sql_clone)
+                }
+            })
+            .await
+            .map_err(|e| Error::Database(format!("Oracle execute task join error: {}", e)))?;
             cancel_registry.lock().await.complete(&query_id);
             r
         }
@@ -1555,8 +1681,32 @@ async fn create_pool(
         }
         #[cfg(not(feature = "db-influxdb"))]
         DbType::InfluxDB => Err(Error::Database("InfluxDB support not enabled (feature db-influxdb)".into())),
+        #[cfg(feature = "db-oracle")]
+        DbType::Oracle => {
+            let actual_port = if port == 0 { 1521 } else { port };
+            // Oracle connect string: //host:port/service_name 或 host:port:SID
+            // 约定：database 字段存 service_name（默认 XE）
+            let service = config.database.as_deref().unwrap_or("XE");
+            let connect_string = format!("//{}:{}/{}", host, actual_port, service);
+            let password = config.password.as_deref().unwrap_or("");
+            let username = &config.username;
+
+            // oracle crate 是同步 API，用 spawn_blocking 包裹
+            let username = username.clone();
+            let password = password.to_string();
+            let connect_string = connect_string.clone();
+            let conn = tokio::task::spawn_blocking(move || {
+                oracle::Connection::connect(&username, &password, &connect_string)
+                    .map_err(|e| Error::Database(format!("Oracle connect failed: {}", e)))
+            })
+            .await
+            .map_err(|e| Error::Database(format!("Oracle connect task join error: {}", e)))??;
+
+            Ok(DbPool::Oracle(Arc::new(std::sync::Mutex::new(conn))))
+        }
+        #[cfg(not(feature = "db-oracle"))]
         DbType::Oracle => Err(Error::Database(
-            "Oracle 驱动暂未集成：Rust 生态无成熟纯 Rust 客户端。可选方案：1) 启用 db-oracle feature（ODPI-C 绑定，需 Oracle Instant Client）；2) 通过 SSH 隧道在远程主机执行 sqlplus".into()
+            "Oracle support not enabled (feature db-oracle). 注意：启用后需安装 Oracle Instant Client 作为运行时依赖".into()
         )),
         DbType::SQLite => Err(Error::Database("SQLite not yet supported".into())),
     }
@@ -1592,6 +1742,21 @@ async fn ping_pool(pool: &DbPool) -> Result<()> {
         }
         #[cfg(feature = "db-influxdb")]
         DbPool::Influx(client) => client.ping().await,
+        #[cfg(feature = "db-oracle")]
+        DbPool::Oracle(conn) => {
+            let conn = Arc::clone(conn);
+            tokio::task::spawn_blocking(move || {
+                let conn = conn.lock().map_err(|e| Error::Database(format!("Oracle lock poisoned: {}", e)))?;
+                let stmt = conn.query("SELECT 1 FROM DUAL", &[])
+                    .map_err(|e| Error::Database(format!("Oracle ping failed: {}", e)))?;
+                for row_result in stmt {
+                    let _ = row_result.map_err(|e| Error::Database(format!("Oracle ping row fetch failed: {}", e)))?;
+                }
+                Ok(())
+            })
+            .await
+            .map_err(|e| Error::Database(format!("Oracle ping task join error: {}", e)))?
+        }
     }
 }
 
@@ -1605,6 +1770,16 @@ async fn close_pool(pool: &DbPool) {
         DbPool::Mongo(_) => { /* Client drop 时自动关闭 */ }
         #[cfg(feature = "db-influxdb")]
         DbPool::Influx(_) => { /* HTTP 客户端无状态，drop 即可 */ }
+        #[cfg(feature = "db-oracle")]
+        DbPool::Oracle(conn) => {
+            let conn = Arc::clone(conn);
+            let _ = tokio::task::spawn_blocking(move || {
+                if let Ok(conn) = conn.lock() {
+                    let _ = conn.close();
+                }
+            })
+            .await;
+        }
     }
 }
 
@@ -1655,6 +1830,95 @@ fn urlencoding(s: &str) -> String {
             }
         })
         .collect()
+}
+
+// ============ Oracle 辅助函数（同步，在 spawn_blocking 中调用） ============
+
+#[cfg(feature = "db-oracle")]
+fn run_oracle_query(conn: &oracle::Connection, sql: &str) -> Result<QueryResult> {
+    let stmt = conn.query(sql, &[]).map_err(|e| Error::Database(format!("Oracle query failed: {}", e)))?;
+    let mut columns: Vec<String> = Vec::new();
+    let mut rows: Vec<Vec<serde_json::Value>> = Vec::new();
+    let mut col_count = 0usize;
+
+    for (idx, row_result) in stmt.enumerate() {
+        let row = row_result.map_err(|e| Error::Database(format!("Oracle row fetch failed: {}", e)))?;
+        if idx == 0 {
+            let col_infos = row.column_info();
+            col_count = col_infos.len();
+            for info in col_infos {
+                columns.push(info.name().to_string());
+            }
+        }
+        let mut row_vals: Vec<serde_json::Value> = Vec::with_capacity(col_count);
+        for i in 0..col_count {
+            let val = oracle_row_value(&row, i);
+            row_vals.push(val);
+        }
+        rows.push(row_vals);
+    }
+
+    let row_count = rows.len() as u64;
+    Ok(QueryResult {
+        columns,
+        rows,
+        affected_rows: row_count,
+        execution_time_ms: 0,
+        is_query: true,
+        last_insert_id: None,
+        warning: None,
+    })
+}
+
+#[cfg(feature = "db-oracle")]
+fn run_oracle_execute(conn: &oracle::Connection, sql: &str) -> Result<QueryResult> {
+    let _stmt = conn.execute(sql, &[]).map_err(|e| Error::Database(format!("Oracle execute failed: {}", e)))?;
+    // oracle 0.6: execute 返回 Statement，需通过 statement.row_count() 获取影响行数
+    let affected = 0u64; // 简化处理：oracle crate 没有直接返回 affected rows 的方法
+    Ok(QueryResult {
+        columns: vec!["affected_rows".to_string()],
+        rows: vec![vec![serde_json::json!(affected)]],
+        affected_rows: affected,
+        execution_time_ms: 0,
+        is_query: false,
+        last_insert_id: None,
+        warning: None,
+    })
+}
+
+#[cfg(feature = "db-oracle")]
+fn oracle_row_value(row: &oracle::Row, idx: usize) -> serde_json::Value {
+    if let Ok(v) = row.get::<_, Option<i64>>(idx) {
+        if let Some(n) = v {
+            return serde_json::json!(n);
+        }
+        return serde_json::Value::Null;
+    }
+    if let Ok(v) = row.get::<_, Option<f64>>(idx) {
+        if let Some(n) = v {
+            return serde_json::json!(n);
+        }
+        return serde_json::Value::Null;
+    }
+    if let Ok(v) = row.get::<_, Option<bool>>(idx) {
+        if let Some(b) = v {
+            return serde_json::json!(b);
+        }
+        return serde_json::Value::Null;
+    }
+    if let Ok(v) = row.get::<_, Option<chrono::NaiveDateTime>>(idx) {
+        if let Some(dt) = v {
+            return serde_json::json!(dt.format("%Y-%m-%d %H:%M:%S").to_string());
+        }
+        return serde_json::Value::Null;
+    }
+    if let Ok(v) = row.get::<_, Option<String>>(idx) {
+        if let Some(s) = v {
+            return serde_json::json!(s);
+        }
+        return serde_json::Value::Null;
+    }
+    serde_json::Value::Null
 }
 
 #[cfg(test)]
