@@ -51,6 +51,26 @@ export function tauriMockScript() {
         case "ssh_audit_list": return [];
         case "db_list_connections": return [];
         case "db_history_list": return [];
+        case "db_test_connection":
+          return 42;
+        case "db_connect":
+          return "mock-conn-" + Date.now();
+        case "db_disconnect":
+          return null;
+        case "db_list_databases":
+          return ["mock_db"];
+        case "db_list_tables":
+          return [];
+        case "db_describe_table":
+          return [];
+        case "db_execute":
+          return { columns: [], rows: [], affectedRows: 0, executionTimeMs: 1, isQuery: true, lastInsertId: null, warning: null };
+        case "db_cancel_query":
+          return null;
+        case "db_history_clear":
+          return null;
+        case "db_history_add":
+          return 1;
         case "ssh_recording_list": return [];
         case "config_get": return {
           theme: "auto",

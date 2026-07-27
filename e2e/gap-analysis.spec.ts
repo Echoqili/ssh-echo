@@ -53,15 +53,15 @@ test.describe("Gap analysis — documented incomplete features", () => {
     await expect(page.getByText(/暂无连接|no connections/i)).toBeVisible();
   });
 
-  test("数据库连接对话框仅 MySQL 类型可选", async ({ page }) => {
+  test("数据库连接对话框所有主流数据库类型均可选", async ({ page }) => {
     await page.goto("/database");
     await page.getByRole("button", { name: /new|新建/i }).first().click();
     await expect(page.getByText(/新建数据库连接/i)).toBeVisible();
-    // 当前实现仅 MySQL 可连接，其他类型被禁用
+    // 所有数据库类型均已实现，均可选择
     const typeSelect = page.locator("select").first();
     await expect(typeSelect).toHaveValue("mysql");
-    for (const dbType of ["postgresql", "sqlite", "redis", "mongodb"]) {
-      await expect(typeSelect.locator(`option[value='${dbType}']`)).toBeDisabled();
+    for (const dbType of ["postgresql", "oscar", "redis", "mongodb", "influxdb", "oracle"]) {
+      await expect(typeSelect.locator(`option[value='${dbType}']`)).toBeEnabled();
     }
   });
 
