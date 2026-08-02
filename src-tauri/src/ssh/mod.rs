@@ -25,6 +25,7 @@ use tokio::sync::RwLock;
 use tauri::{AppHandle, Manager, State};
 use serde_json::json;
 
+use crate::config::ConfigState;
 use crate::{Error, Result};
 
 pub use client::SshClient;
@@ -103,19 +104,23 @@ pub(crate) async fn record_audit(audit: &AuditLog, record: AuditRecord) {
 #[tauri::command]
 pub async fn ssh_connect(
     state: State<'_, SshState>,
+    config_state: State<'_, ConfigState>,
     config: HostConfig,
 ) -> Result<String> {
+    // 读取 keepalive_interval 配置
+    let keepalive_interval = config_state.config.read().await.ssh.keepalive_interval;
+
     // russh 连接 Future 非 Send，无法直接 await；放到独立线程中运行，
     // 既不阻塞 Tauri 主线程，也能正确返回连接结果。
     let state = state.inner().clone();
     let cfg_for_blocking = config.clone();
     log::debug!(
-        "[ssh_connect] offloading connection to blocking thread for {}@{}:{}",
-        cfg_for_blocking.user, cfg_for_blocking.host, cfg_for_blocking.port
+        "[ssh_connect] offloading connection to blocking thread for {}@{}:{} (keepalive={}s)",
+        cfg_for_blocking.user, cfg_for_blocking.host, cfg_for_blocking.port, keepalive_interval
     );
     let result = tokio::task::spawn_blocking(move || {
         let rt = tokio::runtime::Runtime::new().map_err(|e| Error::Other(e.to_string()))?;
-        rt.block_on(ssh_connect_impl(&state, cfg_for_blocking))
+        rt.block_on(ssh_connect_impl(&state, cfg_for_blocking, keepalive_interval))
     })
     .await
     .map_err(|e| Error::Other(e.to_string()))?;
@@ -123,7 +128,7 @@ pub async fn ssh_connect(
     result
 }
 
-async fn ssh_connect_impl(state: &SshState, config: HostConfig) -> Result<String> {
+async fn ssh_connect_impl(state: &SshState, config: HostConfig, keepalive_interval: u32) -> Result<String> {
     let started = Instant::now();
     let host = config.host.clone();
     let username = config.user.clone();
@@ -146,7 +151,7 @@ async fn ssh_connect_impl(state: &SshState, config: HostConfig) -> Result<String
 
     log::info!("[ssh_connect] creating session for {}@{}:{}", username, host, port);
     let create_started = Instant::now();
-    match state.sessions.create(config).await {
+    match state.sessions.create(config, keepalive_interval).await {
         Ok(session) => {
             let session_id = session.id().to_string();
             log::info!(
@@ -384,6 +389,62 @@ pub async fn ssh_resize_shell(
 #[tauri::command]
 pub async fn ssh_list_sessions(state: State<'_, SshState>) -> Result<Vec<String>> {
     Ok(state.sessions.list().await)
+}
+
+/// 重连 SSH 会话（使用已保存的 HostConfig 重建连接）
+///
+/// 用于网络中断 / 服务器主动断开后恢复连接。
+/// 重连后前端需要重新调用 `ssh_start_shell` 打开新的 PTY Shell。
+#[tauri::command]
+pub async fn ssh_reconnect(
+    state: State<'_, SshState>,
+    config_state: State<'_, ConfigState>,
+    session_id: String,
+) -> Result<()> {
+    let keepalive_interval = config_state.config.read().await.ssh.keepalive_interval;
+    let state = state.inner().clone();
+    let id_for_blocking = session_id.clone();
+    let sessions = state.sessions.clone();
+
+    log::info!("[ssh_reconnect] offloading reconnect to blocking thread for session {}", session_id);
+
+    let result = tokio::task::spawn_blocking(move || {
+        let rt = tokio::runtime::Runtime::new().map_err(|e| Error::Other(e.to_string()))?;
+        rt.block_on(sessions.reconnect(&id_for_blocking, keepalive_interval))
+    })
+    .await
+    .map_err(|e| Error::Other(e.to_string()))?;
+
+    // 记录审计
+    let info = state.sessions.info(&session_id);
+    record_audit(
+        &state.audit,
+        AuditRecord::new(
+            AuditCategory::Connection,
+            "reconnect",
+            if result.is_ok() { AuditStatus::Success } else { AuditStatus::Failure },
+            if result.is_ok() {
+                "Session reconnected".to_string()
+            } else {
+                "Failed to reconnect session".to_string()
+            },
+        )
+        .session(session_id)
+        .host(info.as_ref().map(|i| i.host.clone()).unwrap_or_default())
+        .username(info.as_ref().map(|i| i.username.clone()).unwrap_or_default()),
+    )
+    .await;
+
+    result
+}
+
+/// 查询会话详情（含状态）
+#[tauri::command]
+pub async fn ssh_session_info(
+    state: State<'_, SshState>,
+    session_id: String,
+) -> Result<Option<session::SessionInfo>> {
+    Ok(state.sessions.info(&session_id))
 }
 
 /// 从 ~/.ssh/config 导入主机

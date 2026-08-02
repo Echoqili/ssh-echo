@@ -575,6 +575,14 @@ impl SshClient {
     pub fn config(&self) -> &HostConfig {
         &self.config
     }
+
+    /// 检测底层 SSH 连接是否已断开
+    ///
+    /// russh 0.50 的 `Handle::is_closed()` 同步返回连接状态。
+    /// 用于 keepalive 监控任务定期探测死连接。
+    pub fn is_closed(&self) -> bool {
+        self.handle.as_ref().map(|h| h.is_closed()).unwrap_or(true)
+    }
 }
 
 /// 加载 SSH 私钥

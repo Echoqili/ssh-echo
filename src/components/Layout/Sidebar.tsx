@@ -6,22 +6,26 @@ import {
   Database,
   Container,
   Network,
+  Code2,
+  KeyRound,
   ShieldCheck,
   Settings,
+  Activity,
+  Sun,
+  Moon,
+  Monitor,
+  TerminalSquare,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useTranslation } from "react-i18next";
+import { useThemeStore, type Theme } from "@/stores/themeStore";
 
-/**
- * 侧边栏导航
- *
- * a11y 改进：
- * - NavLink 自带 `aria-current="page"`（在 isActive 时自动加）
- * - 隐藏图标时补 `aria-label`
- * - 焦点环：focus-visible:ring
- */
+const THEME_CYCLE: Theme[] = ["light", "dark", "auto"];
+const THEME_ICON = { light: Sun, dark: Moon, auto: Monitor };
+
 export function Sidebar() {
   const { t } = useTranslation();
+  const { theme, setTheme } = useThemeStore();
 
   const items = [
     { to: "/", icon: Home, label: t("nav.home") },
@@ -30,9 +34,22 @@ export function Sidebar() {
     { to: "/database", icon: Database, label: t("nav.database") },
     { to: "/docker", icon: Container, label: t("nav.docker") },
     { to: "/forward", icon: Network, label: t("nav.forward") },
+    { to: "/monitor", icon: Activity, label: t("nav.monitor") },
+    { to: "/batch", icon: TerminalSquare, label: t("nav.batch") },
+    { to: "/snippets", icon: Code2, label: t("nav.snippets") },
+    { to: "/keys", icon: KeyRound, label: t("nav.keys") },
     { to: "/audit", icon: ShieldCheck, label: t("nav.audit") },
     { to: "/settings", icon: Settings, label: t("nav.settings") },
   ];
+
+  const cycleTheme = () => {
+    const idx = THEME_CYCLE.indexOf(theme);
+    const next = THEME_CYCLE[(idx + 1) % THEME_CYCLE.length];
+    setTheme(next);
+  };
+
+  const ThemeIcon = THEME_ICON[theme];
+  const themeLabel = t(`settings.${theme}`);
 
   return (
     <aside
@@ -58,6 +75,15 @@ export function Sidebar() {
           <item.icon className="h-5 w-5" aria-hidden="true" />
         </NavLink>
       ))}
+
+      <button
+        onClick={cycleTheme}
+        aria-label={themeLabel}
+        className="mt-auto flex h-10 w-10 items-center justify-center rounded-md transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        title={themeLabel}
+      >
+        <ThemeIcon className="h-5 w-5" aria-hidden="true" />
+      </button>
     </aside>
   );
 }

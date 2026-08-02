@@ -8,7 +8,11 @@ import { SftpPage } from "@/pages/SftpPage";
 import { DatabasePage } from "@/pages/DatabasePage";
 import { DockerPage } from "@/pages/DockerPage";
 import { PortForwardPage } from "@/pages/PortForwardPage";
+import { BatchExecPage } from "@/pages/BatchExecPage";
 import { AuditPage } from "@/pages/AuditPage";
+import { SnippetPage } from "@/pages/SnippetPage";
+import { SshKeysPage } from "@/pages/SshKeysPage";
+import { MonitorPage } from "@/pages/MonitorPage";
 import { SettingsPage } from "@/pages/SettingsPage";
 import { GlobalCommandPalette } from "@/components/CommandPalette/GlobalCommandPalette";
 import { ErrorBoundary } from "@/components/ErrorBoundary/ErrorBoundary";
@@ -112,6 +116,10 @@ export default function App() {
           <Route path="database/:connId?" element={<DatabasePage />} />
           <Route path="docker/:sessionId?" element={<DockerPage />} />
           <Route path="forward/:sessionId?" element={<PortForwardPage />} />
+          <Route path="snippets" element={<SnippetPage />} />
+          <Route path="keys" element={<SshKeysPage />} />
+          <Route path="monitor/:sessionId?" element={<MonitorPage />} />
+          <Route path="batch" element={<BatchExecPage />} />
           <Route path="audit" element={<AuditPage />} />
           <Route path="settings" element={<SettingsPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />

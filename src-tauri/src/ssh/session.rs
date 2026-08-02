@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tokio::sync::{Mutex, RwLock};
 use std::sync::Mutex as StdMutex;
 use uuid::Uuid;
@@ -42,10 +42,14 @@ pub struct SessionManager {
     shells: Arc<RwLock<HashMap<SessionId, Arc<Mutex<PtyShell>>>>>,
     app_handle: Arc<StdMutex<Option<AppHandle>>>,
     recordings: Arc<RecordingStore>,
-    /// 会话元数据（host, username, created_at）
+    /// 会话元数据（host, username, created_at, status）
     metadata: Arc<StdMutex<HashMap<SessionId, SessionInfo>>>,
     /// 远程端口转发事件发送器
     forward_event_tx: Arc<StdMutex<Option<mpsc::UnboundedSender<RemoteForwardEvent>>>>,
+    /// 会话原始 HostConfig（用于自动重连 / 手动重连）
+    host_configs: Arc<StdMutex<HashMap<SessionId, HostConfig>>>,
+    /// 每会话的 keepalive 监控任务句柄（断开时 abort）
+    keepalive_tasks: Arc<StdMutex<HashMap<SessionId, tokio::task::JoinHandle<()>>>>,
 }
 
 /// SSH 会话（轻量句柄，零拷贝）
@@ -67,6 +71,8 @@ impl SessionManager {
             recordings: Arc::new(RecordingStore::new(100)),
             metadata: Arc::new(StdMutex::new(HashMap::new())),
             forward_event_tx: Arc::new(StdMutex::new(None)),
+            host_configs: Arc::new(StdMutex::new(HashMap::new())),
+            keepalive_tasks: Arc::new(StdMutex::new(HashMap::new())),
         }
     }
 
@@ -81,7 +87,9 @@ impl SessionManager {
     }
 
     /// 创建新会话
-    pub async fn create(&self, config: HostConfig) -> Result<SshSession> {
+    ///
+    /// `keepalive_interval_secs`：keepalive 监控任务的探测间隔（秒）。0 表示禁用。
+    pub async fn create(&self, config: HostConfig, keepalive_interval_secs: u32) -> Result<SshSession> {
         let id = Uuid::new_v4().to_string();
         let host = config.host.clone();
         let username = config.user.clone();
@@ -93,6 +101,9 @@ impl SessionManager {
         );
         let started = Instant::now();
 
+        // 保存 HostConfig 副本用于后续重连
+        self.host_configs.lock().unwrap().insert(id.clone(), config.clone());
+
         let mut client = SshClient::new(config);
         client.set_session_id(id.clone());
         if let Some(tx) = self.forward_event_tx.lock().unwrap().clone() {
@@ -103,6 +114,8 @@ impl SessionManager {
                 "[session:{}] failed to connect {}@{}:{} after {}ms: {}",
                 id, username, host, client.config().port, started.elapsed().as_millis(), e
             );
+            // 连接失败时清理已保存的 host_configs
+            self.host_configs.lock().unwrap().remove(&id);
             e
         })?;
 
@@ -129,8 +142,136 @@ impl SessionManager {
             status: "connected".to_string(),
             created_at: now,
         });
-        self.sessions.lock().await.insert(id.clone(), client);
+        self.sessions.lock().await.insert(id.clone(), client.clone());
+
+        // 启动 keepalive 监控任务
+        self.spawn_keepalive_task(id.clone(), client, keepalive_interval_secs);
+
         Ok(session)
+    }
+
+    /// 启动 keepalive 监控任务
+    ///
+    /// 定期调用 `SshClient::is_closed()` 探测底层连接状态。
+    /// 检测到断开时发射 `ssh://closed` 事件并更新会话状态。
+    ///
+    /// 注意：russh 0.50 不支持主动发送 keepalive 包（`send_keepalive` 在 0.62+ 才有），
+    /// 这里仅做**死连接检测**。真正的保活依赖 TCP keepalive 与 SSH inactivity_timeout。
+    fn spawn_keepalive_task(
+        &self,
+        session_id: SessionId,
+        client: Arc<Mutex<SshClient>>,
+        interval_secs: u32,
+    ) {
+        if interval_secs == 0 {
+            log::debug!("[session:{}] keepalive disabled (interval=0)", session_id);
+            return;
+        }
+
+        let app_handle = self.app_handle.lock().unwrap().clone();
+        let metadata = self.metadata.clone();
+        let interval = Duration::from_secs(interval_secs.max(5) as u64);
+        let id_for_task = session_id.clone();
+
+        let handle = tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(interval);
+            // 跳过第一次立即触发（刚建立连接，无需检测）
+            ticker.tick().await;
+
+            loop {
+                ticker.tick().await;
+                let client_guard = client.lock().await;
+                if client_guard.is_closed() {
+                    drop(client_guard);
+                    log::warn!(
+                        "[session:{}] keepalive detected closed connection",
+                        id_for_task
+                    );
+                    // 更新元数据状态
+                    if let Some(info) = metadata.lock().unwrap().get_mut(&id_for_task) {
+                        info.status = "disconnected".to_string();
+                    }
+                    // 通知前端连接已断开
+                    if let Some(app) = &app_handle {
+                        app.emit(
+                            "ssh://closed",
+                            serde_json::json!({
+                                "sessionId": id_for_task,
+                                "code": -1,
+                                "reason": "keepalive_detected_closed"
+                            }),
+                        ).ok();
+                    }
+                    break;
+                }
+            }
+        });
+
+        self.keepalive_tasks.lock().unwrap().insert(session_id, handle);
+    }
+
+    /// 更新会话状态（用于重连流程）
+    pub fn update_status(&self, id: &str, status: &str) {
+        if let Some(info) = self.metadata.lock().unwrap().get_mut(id) {
+            info.status = status.to_string();
+        }
+    }
+
+    /// 重连会话（使用已保存的 HostConfig 重建连接）
+    ///
+    /// 流程：
+    /// 1. abort 旧的 keepalive 任务
+    /// 2. 断开旧 client（如仍存在）
+    /// 3. 用保存的 HostConfig 创建新 client
+    /// 4. 替换 sessions map 中的句柄
+    /// 5. 重启 keepalive 任务
+    /// 6. 更新状态为 connected
+    ///
+    /// 注意：重连后**不会自动恢复 PTY Shell**，前端需要重新调用 `ssh_start_shell`。
+    pub async fn reconnect(&self, id: &str, keepalive_interval_secs: u32) -> Result<()> {
+        let config = self.host_configs.lock().unwrap().get(id).cloned()
+            .ok_or_else(|| Error::SessionNotFound(id.to_string()))?;
+
+        log::info!("[session:{}] reconnecting with saved HostConfig", id);
+
+        // 1. abort 旧的 keepalive 任务
+        if let Some(handle) = self.keepalive_tasks.lock().unwrap().remove(id) {
+            handle.abort();
+        }
+
+        // 2. 断开并移除旧 client
+        if let Some(old_client) = self.sessions.lock().await.remove(id) {
+            let mut old = old_client.lock().await;
+            let _ = old.disconnect().await; // 忽略错误，可能已断开
+        }
+        // 移除旧 shell
+        if let Some(shell) = self.shells.write().await.remove(id) {
+            drop(shell);
+        }
+
+        // 3. 更新状态为 connecting
+        self.update_status(id, "connecting");
+
+        // 4. 创建新 client
+        let mut new_client = SshClient::new(config);
+        new_client.set_session_id(id.to_string());
+        if let Some(tx) = self.forward_event_tx.lock().unwrap().clone() {
+            new_client.set_forward_event_tx(tx);
+        }
+        new_client.connect().await?;
+
+        let new_client = Arc::new(Mutex::new(new_client));
+        // 5. 替换 sessions map
+        self.sessions.lock().await.insert(id.to_string(), new_client.clone());
+
+        // 6. 更新状态为 connected
+        self.update_status(id, "connected");
+
+        // 7. 重启 keepalive 任务
+        self.spawn_keepalive_task(id.to_string(), new_client, keepalive_interval_secs);
+
+        log::info!("[session:{}] reconnected successfully", id);
+        Ok(())
     }
 
     /// 获取会话
@@ -156,6 +297,11 @@ impl SessionManager {
 
     /// 关闭会话
     pub async fn close(&self, id: &str) -> Result<()> {
+        // abort keepalive 监控任务
+        if let Some(handle) = self.keepalive_tasks.lock().unwrap().remove(id) {
+            handle.abort();
+        }
+
         // 先关闭所有 PTY Shell
         let shells = self.shells.read().await;
         if let Some(shell) = shells.get(id) {
@@ -176,6 +322,10 @@ impl SessionManager {
 
         let mut client = client.lock().await;
         client.disconnect().await?;
+
+        // 清理元数据与 HostConfig
+        self.metadata.lock().unwrap().remove(id);
+        self.host_configs.lock().unwrap().remove(id);
         Ok(())
     }
 

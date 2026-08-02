@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useNavigate, Link, Navigate } from "react-router-dom";
 import {
   ArrowLeft,
@@ -14,16 +14,24 @@ import {
   Square,
   Hash,
   Trash2,
+  Columns,
+  Rows,
+  RefreshCw,
+  Loader2,
+  FolderOpen,
+  Command,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Terminal } from "@/components/Terminal/Terminal";
-import { useSessionStore } from "@/stores/sessionStore";
+import { useSessionStore, type Session } from "@/stores/sessionStore";
 import { useCommandStore } from "@/stores/commandStore";
 import { useSnippetStore } from "@/stores/snippetStore";
-import { sshApi } from "@/lib/tauri";
+import { sshApi, type Suggestion } from "@/lib/tauri";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
+
+type SplitMode = "none" | "horizontal" | "vertical";
 
 /**
  * 终端页面
@@ -38,18 +46,21 @@ import { cn } from "@/lib/utils";
  * - 内联 ghost-text 历史提示（fish-style）
  * - 智能命令面板（Tab 触发）
  * - 命令历史持久化（加密）
+ * - 分屏（左右 / 上下）+ 可拖拽分割线
  */
 export function TerminalPage() {
   const { sessionId } = useParams<{ sessionId?: string }>();
   const navigate = useNavigate();
-  const { sessions, removeSession, updateStatus, setActive } = useSessionStore();
+  const { sessions, removeSession, updateStatus, setActive, reconnect } = useSessionStore();
   const { addToHistory } = useCommandStore();
   const { snippets, add, remove } = useSnippetStore();
   const { t } = useTranslation();
 
-  // 多标签状态 - 每个标签是一个 sessionId
   const [tabs, setTabs] = useState<string[]>([]);
   const [activeTab, setActiveTab] = useState<string | null>(null);
+  const [splitMode, setSplitMode] = useState<SplitMode>("none");
+  const [splitSessionId, setSplitSessionId] = useState<string | null>(null);
+  const [flexRatio, setFlexRatio] = useState(0.5);
   const [searchOpen, setSearchOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteQuery, setPaletteQuery] = useState("");
@@ -57,8 +68,11 @@ export function TerminalPage() {
   const [recordingBusy, setRecordingBusy] = useState(false);
   const [snippetOpen, setSnippetOpen] = useState(false);
   const [snippetForm, setSnippetForm] = useState({ name: "", command: "", tags: "" });
+  // P1-3：重连中会话集合，用于按钮禁用与 loading 动画
+  const [reconnectingIds, setReconnectingIds] = useState<Set<string>>(new Set());
 
   const inputRefs = useRef<Map<string, (data: string) => void>>(new Map());
+  const draggingRef = useRef(false);
 
   const handleInputWriterChange = useCallback(
     (id: string, writer: ((data: string) => void) | null) => {
@@ -104,6 +118,7 @@ export function TerminalPage() {
     };
   }, [updateStatus, t]);
 
+  // 录制状态跟随当前激活 tab
   useEffect(() => {
     if (!activeTab) {
       setRecordingActive(false);
@@ -125,15 +140,65 @@ export function TerminalPage() {
     };
   }, [activeTab]);
 
+  // 主 pane 切换到与副 pane 相同的会话时，清空副 pane 选择（避免同一会话渲染两次）
+  useEffect(() => {
+    if (splitSessionId && activeTab && splitSessionId === activeTab) {
+      setSplitSessionId(null);
+    }
+  }, [activeTab, splitSessionId]);
+
+  // 切换分屏模式：点击已激活的模式则取消分屏（回到 none）
+  const toggleSplit = useCallback((mode: "horizontal" | "vertical") => {
+    setSplitMode((prev) => (prev === mode ? "none" : mode));
+  }, []);
+
+  // 拖拽分割线调整比例
+  const handleDividerMouseDown = useCallback(
+    (e: React.MouseEvent) => {
+      if (splitMode === "none") return;
+      e.preventDefault();
+      const container = e.currentTarget.parentElement as HTMLElement | null;
+      if (!container) return;
+      const rect = container.getBoundingClientRect();
+      const horizontal = splitMode === "horizontal";
+      draggingRef.current = true;
+
+      const onMove = (ev: MouseEvent) => {
+        if (!draggingRef.current) return;
+        const offset = horizontal
+          ? ev.clientX - rect.left
+          : ev.clientY - rect.top;
+        const total = horizontal ? rect.width : rect.height;
+        if (total <= 0) return;
+        const ratio = Math.min(0.9, Math.max(0.1, offset / total));
+        setFlexRatio(ratio);
+      };
+      const onUp = () => {
+        draggingRef.current = false;
+        window.removeEventListener("mousemove", onMove);
+        window.removeEventListener("mouseup", onUp);
+        document.body.style.cursor = "";
+        document.body.style.userSelect = "";
+      };
+      document.body.style.cursor = horizontal ? "col-resize" : "row-resize";
+      document.body.style.userSelect = "none";
+      window.addEventListener("mousemove", onMove);
+      window.addEventListener("mouseup", onUp);
+    },
+    [splitMode],
+  );
+
   const closeTab = async (id: string, e?: React.MouseEvent) => {
     e?.stopPropagation();
     try {
       await sshApi.disconnect(id);
     } catch {}
     removeSession(id);
-    setTabs((prev) => prev.filter((t) => t !== id));
+    setTabs((prev) => prev.filter((tabId) => tabId !== id));
+    // 关闭的会话若正是副 pane，清空副 pane 选择
+    if (splitSessionId === id) setSplitSessionId(null);
     if (activeTab === id) {
-      const remaining = tabs.filter((t) => t !== id);
+      const remaining = tabs.filter((tabId) => tabId !== id);
       if (remaining.length > 0) {
         const next = remaining[remaining.length - 1];
         setActiveTab(next);
@@ -171,12 +236,49 @@ export function TerminalPage() {
 
   const handleCommand = async (cmd: string) => {
     if (!activeTab) return;
-    // Terminal 组件已把按键写入 SSH shell，这里只记录历史。
     addToHistory(cmd);
     void sshApi.recordCommand(cmd, activeTab).catch(console.error);
   };
 
+  // P1-3：重连会话。重连成功后需要重新启动 PTY Shell，否则终端不会有输出。
+  // 这里复用 Terminal 组件已注册的 inputWriter 让其重新触发 startShell。
+  const handleReconnect = useCallback(
+    async (id: string) => {
+      if (reconnectingIds.has(id)) return;
+      setReconnectingIds((prev) => new Set(prev).add(id));
+      try {
+        await reconnect(id);
+        // 重连成功后启动新的 PTY Shell。cols/rows 用默认值，后续 resize 会校正。
+        await sshApi.startShell(id, 120, 32).catch((e) => {
+          toast.error(t("terminal.reconnectShellFailed", { error: String(e) }));
+        });
+        toast.success(t("terminal.reconnected"));
+      } catch (err) {
+        toast.error(t("terminal.reconnectFailed", { error: String(err) }));
+      } finally {
+        setReconnectingIds((prev) => {
+          const next = new Set(prev);
+          next.delete(id);
+          return next;
+        });
+      }
+    },
+    [reconnectingIds, reconnect, t],
+  );
+
   const activeSession = sessions.find((s) => s.id === activeTab);
+
+  // 副 pane 可选会话：排除当前激活 tab
+  const availableSplitSessions: Session[] = tabs
+    .filter((id) => id !== activeTab)
+    .map((id) => sessions.find((s) => s.id === id))
+    .filter((s): s is Session => Boolean(s));
+
+  // 副 pane 是否真正展示 Terminal：已选择会话且与主 pane 不同
+  const showSplitTerminal =
+    splitMode !== "none" &&
+    splitSessionId !== null &&
+    splitSessionId !== activeTab;
 
   // URL 中指定了 sessionId，但该会话已失效或不存在时，直接重定向到首页
   if (sessionId && !sessions.some((s) => s.id === sessionId)) {
@@ -204,6 +306,9 @@ export function TerminalPage() {
             tabs.map((id) => {
               const s = sessions.find((x) => x.id === id);
               const isActive = id === activeTab;
+              const isReconnecting = reconnectingIds.has(id);
+              const canReconnect =
+                s && !isReconnecting && (s.status === "disconnected" || s.status === "error");
               return (
                 <div
                   key={id}
@@ -221,12 +326,26 @@ export function TerminalPage() {
                 >
                   {s?.status === "connected" ? (
                     <Wifi className="h-3 w-3 text-green-500" />
+                  ) : s?.status === "connecting" || isReconnecting ? (
+                    <RefreshCw className="h-3 w-3 animate-spin text-amber-500" />
                   ) : (
-                    <WifiOff className="h-3 w-3 text-muted-foreground" />
+                    <WifiOff className="h-3 w-3 text-red-500" />
                   )}
                   <span className="max-w-[160px] truncate font-medium">
                     {s?.name ?? id.slice(0, 8)}
                   </span>
+                  {canReconnect && (
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleReconnect(id);
+                      }}
+                      className="ml-1 rounded p-0.5 text-muted-foreground opacity-0 transition-opacity hover:bg-accent hover:text-foreground group-hover:opacity-100"
+                      title={t("terminal.reconnect")}
+                    >
+                      <RefreshCw className="h-3 w-3" />
+                    </button>
+                  )}
                   <button
                     onClick={(e) => closeTab(id, e)}
                     className="ml-1 rounded p-0.5 opacity-0 transition-opacity hover:bg-destructive/20 group-hover:opacity-100"
@@ -239,16 +358,73 @@ export function TerminalPage() {
           )}
         </div>
         <div className="flex items-center gap-1 px-2">
+          {/* 左右分割（horizontal） */}
+          <button
+            onClick={() => toggleSplit("horizontal")}
+            disabled={!activeTab}
+            className={cn(
+              "flex h-7 w-7 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent disabled:opacity-40",
+              splitMode === "horizontal" && "bg-accent text-accent-foreground",
+            )}
+            title={t("terminal.splitHorizontal")}
+          >
+            <Columns className="h-3.5 w-3.5" />
+          </button>
+          {/* P1-3：重连当前会话（仅在主 pane 会话断开/出错时启用） */}
+          <button
+            onClick={() => activeTab && handleReconnect(activeTab)}
+            disabled={
+              !activeTab ||
+              reconnectingIds.has(activeTab) ||
+              activeSession?.status === "connected" ||
+              activeSession?.status === "connecting"
+            }
+            className={cn(
+              "flex h-7 w-7 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent disabled:opacity-40",
+              reconnectingIds.has(activeTab ?? "") && "text-amber-500 hover:text-amber-500",
+              activeSession?.status === "disconnected" || activeSession?.status === "error"
+                ? "text-red-500 hover:text-red-500"
+                : "",
+            )}
+            title={t("terminal.reconnect")}
+          >
+            <RefreshCw
+              className={cn(
+                "h-3.5 w-3.5",
+                reconnectingIds.has(activeTab ?? "") && "animate-spin",
+              )}
+            />
+          </button>
+          {/* 上下分割（vertical） */}
+          <button
+            onClick={() => toggleSplit("vertical")}
+            disabled={!activeTab}
+            className={cn(
+              "flex h-7 w-7 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent disabled:opacity-40",
+              splitMode === "vertical" && "bg-accent text-accent-foreground",
+            )}
+            title={t("terminal.splitVertical")}
+          >
+            <Rows className="h-3.5 w-3.5" />
+          </button>
           <button
             onClick={() => setSearchOpen((v) => !v)}
-            className="flex h-7 w-7 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent"
+            disabled={!activeTab}
+            className={cn(
+              "flex h-7 w-7 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent disabled:opacity-40",
+              searchOpen && "bg-accent text-accent-foreground",
+            )}
             title={t("terminal.searchTitle")}
           >
             <Search className="h-3.5 w-3.5" />
           </button>
           <button
             onClick={() => setPaletteOpen((v) => !v)}
-            className="flex h-7 w-7 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent"
+            disabled={!activeTab}
+            className={cn(
+              "flex h-7 w-7 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent disabled:opacity-40",
+              paletteOpen && "bg-accent text-accent-foreground",
+            )}
             title={t("terminal.commandPaletteTitle")}
           >
             <Sparkles className="h-3.5 w-3.5" />
@@ -319,7 +495,7 @@ export function TerminalPage() {
                 add({
                   name: snippetForm.name,
                   command: snippetForm.command,
-                  tags: snippetForm.tags.split(",").map((t) => t.trim()).filter(Boolean),
+                  tags: snippetForm.tags.split(",").map((tag) => tag.trim()).filter(Boolean),
                 });
                 setSnippetForm({ name: "", command: "", tags: "" });
                 toast.success(t("terminal.snippetSaved"));
@@ -380,22 +556,80 @@ export function TerminalPage() {
       <div className="relative flex-1 overflow-hidden">
         {tabs.length === 0 || !activeTab ? (
           <EmptyTerminal onNew={newTab} />
+        ) : splitMode === "none" ? (
+          <div className="absolute inset-0">
+            <Terminal
+              key={activeTab}
+              sessionId={activeTab}
+              onCommand={handleCommand}
+              onInputWriterChange={handleInputWriterChange}
+            />
+            {/* P1-3：断开/出错时叠加重连提示，提示用户点击恢复连接 */}
+            {activeSession && (activeSession.status === "disconnected" || activeSession.status === "error") && (
+              <DisconnectedOverlay
+                sessionId={activeTab}
+                isReconnecting={reconnectingIds.has(activeTab)}
+                onReconnect={() => handleReconnect(activeTab)}
+              />
+            )}
+            {activeSession?.status === "connecting" && reconnectingIds.has(activeTab) && (
+              <ReconnectingOverlay />
+            )}
+          </div>
         ) : (
-          tabs.map((id) => (
+          <div
+            className="flex h-full"
+            style={{ flexDirection: splitMode === "horizontal" ? "row" : "column" }}
+          >
+            {/* 主 pane - 当前 activeTab */}
             <div
-              key={id}
-              className={cn(
-                "absolute inset-0",
-                id === activeTab ? "visible" : "invisible",
-              )}
+              style={{ flex: flexRatio }}
+              className="relative min-h-0 min-w-0 overflow-hidden"
             >
               <Terminal
-                sessionId={id}
-                onCommand={id === activeTab ? handleCommand : undefined}
+                key={activeTab}
+                sessionId={activeTab}
+                onCommand={handleCommand}
                 onInputWriterChange={handleInputWriterChange}
               />
+              {activeSession && (activeSession.status === "disconnected" || activeSession.status === "error") && (
+                <DisconnectedOverlay
+                  sessionId={activeTab}
+                  isReconnecting={reconnectingIds.has(activeTab)}
+                  onReconnect={() => handleReconnect(activeTab)}
+                />
+              )}
             </div>
-          ))
+            {/* 可拖拽分割线 */}
+            <div
+              onMouseDown={handleDividerMouseDown}
+              className={cn(
+                "shrink-0 bg-border transition-colors hover:bg-primary/40",
+                splitMode === "horizontal"
+                  ? "cursor-col-resize w-1"
+                  : "cursor-row-resize h-1",
+              )}
+            />
+            {/* 副 pane - splitSessionId 或会话选择器 */}
+            <div
+              style={{ flex: 1 - flexRatio }}
+              className="relative min-h-0 min-w-0 overflow-hidden"
+            >
+              {showSplitTerminal && splitSessionId ? (
+                <Terminal
+                  key={splitSessionId}
+                  sessionId={splitSessionId}
+                  onCommand={handleCommand}
+                  onInputWriterChange={handleInputWriterChange}
+                />
+              ) : (
+                <SplitSessionSelector
+                  sessions={availableSplitSessions}
+                  onSelect={(id) => setSplitSessionId(id)}
+                />
+              )}
+            </div>
+          </div>
         )}
 
         {/* Command Palette */}
@@ -463,6 +697,48 @@ function EmptyTerminal({ onNew: _onNew }: { onNew: () => void }) {
   );
 }
 
+/**
+ * 副 pane 会话选择器：列出当前已打开的其它会话供分屏使用
+ */
+function SplitSessionSelector({
+  sessions,
+  onSelect,
+}: {
+  sessions: Session[];
+  onSelect: (id: string) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className="flex h-full flex-col items-center justify-center gap-3 p-4 text-muted-foreground">
+      <Columns className="h-8 w-8 opacity-30" />
+      <p className="text-sm">{t("terminal.splitSelectSession")}</p>
+      {sessions.length === 0 ? (
+        <p className="text-xs">{t("terminal.splitNoOtherSession")}</p>
+      ) : (
+        <div className="w-full max-w-xs space-y-1">
+          {sessions.map((s) => (
+            <button
+              key={s.id}
+              onClick={() => onSelect(s.id)}
+              className="flex w-full items-center gap-2 rounded border px-3 py-2 text-left text-xs transition-colors hover:bg-accent"
+            >
+              {s.status === "connected" ? (
+                <Wifi className="h-3 w-3 shrink-0 text-green-500" />
+              ) : (
+                <WifiOff className="h-3 w-3 shrink-0 text-muted-foreground" />
+              )}
+              <span className="truncate font-medium">{s.name}</span>
+              <span className="ml-auto truncate text-[10px] opacity-60">
+                {s.host}:{s.port}
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function SearchBar({
   onClose,
   termRef: _termRef,
@@ -508,17 +784,77 @@ function CommandPalette({
 }) {
   const { searchHistory } = useCommandStore();
   const { t } = useTranslation();
-  const results = searchHistory(query, 10);
   const [sel, setSel] = useState(0);
+  const [remoteSuggestions, setRemoteSuggestions] = useState<Suggestion[]>([]);
+  const [loadingRemote, setLoadingRemote] = useState(false);
+  const reqIdRef = useRef(0);
+
+  // P3-5：去抖拉取后端补全建议（历史 + 内置 + 远程 shell + 路径）
+  useEffect(() => {
+    const q = query.trim();
+    if (!q) {
+      setRemoteSuggestions([]);
+      setLoadingRemote(false);
+      return;
+    }
+    setLoadingRemote(true);
+    const reqId = ++reqIdRef.current;
+    const timer = window.setTimeout(async () => {
+      try {
+        const list = await sshApi.autocomplete(q, 15);
+        // 仅保留最新请求的结果，避免乱序覆盖
+        if (reqId === reqIdRef.current) {
+          setRemoteSuggestions(list);
+        }
+      } catch {
+        if (reqId === reqIdRef.current) setRemoteSuggestions([]);
+      } finally {
+        if (reqId === reqIdRef.current) setLoadingRemote(false);
+      }
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [query]);
+
+  // 合并：本地历史（前端持久化）+ 后端多源补全；去重保留最高分
+  const merged = useMemo(() => {
+    const local = searchHistory(query, 10).map((h) => ({
+      text: h.text,
+      description: undefined as string | undefined,
+      source: "history" as const,
+      score: 1000 + (h.frequency ?? 0) * 10,
+      frequency: h.frequency ?? 0,
+    }));
+    const seen = new Set<string>();
+    const combined: Suggestion[] = [];
+    for (const item of local) {
+      if (!seen.has(item.text)) {
+        seen.add(item.text);
+        combined.push(item);
+      }
+    }
+    for (const item of remoteSuggestions) {
+      if (!seen.has(item.text)) {
+        seen.add(item.text);
+        combined.push(item);
+      }
+    }
+    combined.sort((a, b) => b.score - a.score || b.frequency - a.frequency);
+    return combined.slice(0, 20);
+  }, [query, remoteSuggestions, searchHistory]);
+
+  // query 变化时重置选中
+  useEffect(() => {
+    setSel(0);
+  }, [query]);
 
   return (
     <div
       className="absolute inset-x-0 top-12 z-50 mx-auto max-w-2xl px-4"
       onKeyDown={(e) => {
         if (e.key === "ArrowDown")
-          setSel((i) => Math.min(i + 1, results.length - 1));
+          setSel((i) => Math.min(i + 1, merged.length - 1));
         else if (e.key === "ArrowUp") setSel((i) => Math.max(i - 1, 0));
-        else if (e.key === "Enter" && results[sel]) onSelect(results[sel].text);
+        else if (e.key === "Enter" && merged[sel]) onSelect(merged[sel].text);
         else if (e.key === "Escape") onClose();
       }}
     >
@@ -528,23 +864,28 @@ function CommandPalette({
           <input
             autoFocus
             value={query}
-            onChange={(e) => {
-              onQueryChange(e.target.value);
-              setSel(0);
-            }}
+            onChange={(e) => onQueryChange(e.target.value)}
             placeholder={t("terminal.commandPalettePlaceholder")}
             className="flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
           />
+          {loadingRemote && (
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />
+          )}
         </div>
         <div className="max-h-72 overflow-y-auto">
-          {results.length === 0 ? (
+          {merged.length === 0 && !loadingRemote ? (
             <div className="p-4 text-center text-sm text-muted-foreground">
               {t("terminal.noHistoryMatches")}
             </div>
+          ) : merged.length === 0 && loadingRemote ? (
+            <div className="flex items-center justify-center gap-2 p-4 text-sm text-muted-foreground">
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              {t("terminal.paletteLoading")}
+            </div>
           ) : (
-            results.map((r, i) => (
+            merged.map((r, i) => (
               <button
-                key={i}
+                key={`${r.source}-${r.text}-${i}`}
                 onClick={() => onSelect(r.text)}
                 className={cn(
                   "flex w-full items-center gap-2 px-3 py-2 text-left font-mono text-sm transition-colors",
@@ -553,10 +894,15 @@ function CommandPalette({
                     : "hover:bg-accent/50",
                 )}
               >
-                <HistoryIcon className="h-3 w-3 text-muted-foreground" />
-                <span className="flex-1 truncate">{r.text}</span>
-                {r.frequency && r.frequency > 1 && (
-                  <span className="rounded bg-muted px-1.5 py-0.5 text-[10px]">
+                <SourceBadge source={r.source} t={t} />
+                <span className="min-w-0 flex-1 truncate">{r.text}</span>
+                {r.description && (
+                  <span className="hidden shrink-0 truncate text-[10px] text-muted-foreground sm:inline-block sm:max-w-[180px]">
+                    {r.description}
+                  </span>
+                )}
+                {r.frequency > 1 && (
+                  <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px]">
                     ×{r.frequency}
                   </span>
                 )}
@@ -564,6 +910,91 @@ function CommandPalette({
             ))
           )}
         </div>
+      </div>
+    </div>
+  );
+}
+
+/** P3-5：补全来源徽章（颜色区分） */
+function SourceBadge({
+  source,
+  t,
+}: {
+  source: Suggestion["source"];
+  t: (key: string) => string;
+}) {
+  const config: Record<
+    Suggestion["source"],
+    { icon: typeof HistoryIcon; color: string; label: string }
+  > = {
+    history: { icon: HistoryIcon, color: "text-blue-500", label: t("terminal.sourceHistory") },
+    builtin: { icon: Command, color: "text-emerald-500", label: t("terminal.sourceBuiltin") },
+    remoteshell: { icon: Radio, color: "text-violet-500", label: t("terminal.sourceRemoteShell") },
+    filepath: { icon: FolderOpen, color: "text-amber-500", label: t("terminal.sourceFilePath") },
+  };
+  const cfg = config[source] ?? config.history;
+  const Icon = cfg.icon;
+  return (
+    <span
+      className={cn("flex h-5 w-5 shrink-0 items-center justify-center", cfg.color)}
+      title={cfg.label}
+      aria-label={cfg.label}
+    >
+      <Icon className="h-3.5 w-3.5" />
+    </span>
+  );
+}
+
+/**
+ * P1-3：终端断开/出错时的覆盖层。
+ *
+ * - 半透明覆盖在终端上方，提示用户当前连接已断开
+ * - 提供「重新连接」按钮触发 reconnect 流程
+ * - 不阻塞终端 DOM，仅作为视觉提示
+ */
+function DisconnectedOverlay({
+  sessionId: _sessionId,
+  isReconnecting,
+  onReconnect,
+}: {
+  sessionId: string;
+  isReconnecting: boolean;
+  onReconnect: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className="pointer-events-auto absolute inset-0 z-30 flex items-center justify-center bg-background/60 backdrop-blur-sm">
+      <div className="flex max-w-sm flex-col items-center gap-3 rounded-lg border bg-card p-6 text-center shadow-lg">
+        <WifiOff className="h-8 w-8 text-red-500" />
+        <div>
+          <p className="text-sm font-medium">{t("terminal.disconnectedTitle")}</p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            {t("terminal.disconnectedHint")}
+          </p>
+        </div>
+        <button
+          onClick={onReconnect}
+          disabled={isReconnecting}
+          className="inline-flex h-8 items-center gap-2 rounded-md bg-primary px-4 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
+        >
+          <RefreshCw className={cn("h-3.5 w-3.5", isReconnecting && "animate-spin")} />
+          {isReconnecting ? t("terminal.reconnecting") : t("terminal.reconnect")}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * P1-3：重连中提示覆盖层（不阻塞，仅展示加载状态）
+ */
+function ReconnectingOverlay() {
+  const { t } = useTranslation();
+  return (
+    <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-background/30">
+      <div className="flex items-center gap-2 rounded-md border bg-card px-4 py-2 text-xs shadow">
+        <RefreshCw className="h-3.5 w-3.5 animate-spin text-amber-500" />
+        <span>{t("terminal.reconnecting")}</span>
       </div>
     </div>
   );

@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { sshApi } from "@/lib/tauri";
 
 export interface Session {
   id: string;
@@ -19,9 +20,11 @@ interface SessionState {
   removeSession: (id: string) => void;
   setActive: (id: string | null) => void;
   updateStatus: (id: string, status: Session["status"]) => void;
+  /** 重连会话（使用后端保存的 HostConfig 重建连接） */
+  reconnect: (id: string) => Promise<void>;
 }
 
-export const useSessionStore = create<SessionState>()((set) => ({
+export const useSessionStore = create<SessionState>()((set, get) => ({
   sessions: [],
   activeSessionId: null,
   addSession: (session) =>
@@ -52,20 +55,22 @@ export const useSessionStore = create<SessionState>()((set) => ({
     })),
   setActive: (id) => set({ activeSessionId: id }),
   updateStatus: (id, status) =>
-    set((state) => {
-      // SSH 连接断开或出错后，会话即失效，不再保留在列表中
-      if (status === "disconnected" || status === "error") {
-        return {
-          sessions: state.sessions.filter((s) => s.id !== id),
-          activeSessionId:
-            state.activeSessionId === id ? null : state.activeSessionId,
-        };
-      }
-      return {
-        sessions: state.sessions.map((s) =>
-          s.id === id ? { ...s, status, lastActiveAt: Date.now() } : s
-        ),
-      };
-    }),
+    // P1-3：断开/出错时保留会话条目，仅更新状态，让用户可以点击「重连」恢复
+    set((state) => ({
+      sessions: state.sessions.map((s) =>
+        s.id === id ? { ...s, status, lastActiveAt: Date.now() } : s
+      ),
+    })),
+  reconnect: async (id) => {
+    // 标记为 connecting
+    get().updateStatus(id, "connecting");
+    try {
+      await sshApi.reconnect(id);
+      get().updateStatus(id, "connected");
+    } catch (err) {
+      get().updateStatus(id, "error");
+      throw err;
+    }
+  },
 }));
 

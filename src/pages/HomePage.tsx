@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
@@ -21,15 +21,23 @@ import {
   Key,
   Download,
   Upload,
+  Folder,
+  ChevronRight,
+  ChevronDown,
+  Star,
+  FolderPlus,
+  FolderSearch,
 } from "lucide-react";
 import { useSessionStore, type Session } from "@/stores/sessionStore";
 import { useConnectionStore } from "@/stores/connectionStore";
+import { useGroupStore } from "@/stores/groupStore";
 import { sshApi, friendlySshError, type SshConnectConfig, type SavedConnection } from "@/lib/tauri";
 import { uuid } from "@/lib/utils";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { Skeleton } from "@/components/Skeleton/Skeleton";
 import { save as saveDialog, open as openDialog } from "@tauri-apps/plugin-dialog";
+import { ImportMultiSourceDialog } from "@/components/Home/ImportMultiSourceDialog";
 
 /**
  * 首页 - 极简风格
@@ -59,9 +67,11 @@ export function HomePage() {
     importFrom,
     setRememberMasterPassword,
   } = useConnectionStore();
+  const { groups: connectionGroups, add: addGroup, toggleCollapse } = useGroupStore();
   const [dialog, setDialog] = useState<"closed" | "create" | "edit">("closed");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
+  const [multiImportOpen, setMultiImportOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [connecting, setConnecting] = useState(false);
   const [connectingId, setConnectingId] = useState<string | null>(null);
@@ -105,6 +115,8 @@ export function HomePage() {
     password: "",
   });
   const [tagsInput, setTagsInput] = useState("");
+  const [groupIdInput, setGroupIdInput] = useState<string | null>(null);
+  const [favoriteInput, setFavoriteInput] = useState(false);
   const [saveConnection, setSaveConnection] = useState(true);
 
   const toSshConfig = (input: SavedConnection | SshConnectConfig): SshConnectConfig => {
@@ -131,6 +143,8 @@ export function HomePage() {
       identity_file: undefined,
     });
     setTagsInput("");
+    setGroupIdInput(null);
+    setFavoriteInput(false);
     setSaveConnection(true);
     setEditingId(null);
   };
@@ -143,6 +157,8 @@ export function HomePage() {
   const openEditDialog = (conn: SavedConnection) => {
     setForm(toSshConfig(conn));
     setTagsInput(conn.tags?.join(", ") ?? "");
+    setGroupIdInput(conn.groupId ?? null);
+    setFavoriteInput(conn.favorite ?? false);
     setEditingId(conn.id);
     setDialog("edit");
   };
@@ -177,6 +193,8 @@ export function HomePage() {
         password: form.auth_method === "password" ? form.password : undefined,
         identityFile: form.auth_method === "publickey" ? form.identity_file : undefined,
         tags,
+        groupId: groupIdInput,
+        favorite: favoriteInput,
       });
       await save(storeMasterPassword);
       toast.success(t("home.connectionUpdated"));
@@ -213,6 +231,8 @@ export function HomePage() {
           password: form.auth_method === "password" ? form.password : undefined,
           identityFile: form.auth_method === "publickey" ? form.identity_file : undefined,
           tags,
+          groupId: groupIdInput,
+          favorite: favoriteInput,
         };
         add(saved);
         await save(storeMasterPassword);
@@ -228,6 +248,36 @@ export function HomePage() {
       setConnecting(false);
     }
   };
+
+  const handleToggleFavorite = async (conn: SavedConnection) => {
+    if (!storeMasterPassword) {
+      toast.error(t("home.unlockFirst"));
+      return;
+    }
+    update(conn.id, { favorite: !conn.favorite });
+    await save(storeMasterPassword);
+  };
+
+  const handleNewGroup = () => {
+    const name = prompt(t("home.groupName"));
+    if (name?.trim()) {
+      addGroup(name.trim());
+      toast.success(t("home.groupCreated"));
+    }
+  };
+
+  const groupedConnections = useMemo(() => {
+    const list = filteredConnections;
+    const favorites = list.filter((c) => c.favorite);
+    const ungrouped = list.filter((c) => !c.favorite && !c.groupId);
+    const grouped = connectionGroups
+      .map((g) => ({
+        group: g,
+        items: list.filter((c) => !c.favorite && c.groupId === g.id),
+      }))
+      .filter((g) => g.items.length > 0);
+    return { favorites, ungrouped, grouped };
+  }, [filteredConnections, connectionGroups]);
 
   const handleConnect = async (conn: SavedConnection) => {
     setConnectingId(conn.id);
@@ -314,6 +364,31 @@ export function HomePage() {
     }
   };
 
+  /** 多源导入：把扫描结果中的连接添加到 store */
+  const handleMultiImportApply = (configs: SshConnectConfig[]) => {
+    for (const h of configs) {
+      addSession({
+        id: uuid(),
+        name: h.name,
+        host: h.host,
+        port: h.port,
+        username: h.user,
+        authMethod: h.identity_file ? "publickey" : "password",
+        status: "disconnected",
+        createdAt: Date.now(),
+      });
+    }
+  };
+
+  /** 计算已存在连接的去重键，供多源导入过滤使用 */
+  const existingKeys = useMemo(() => {
+    const set = new Set<string>();
+    for (const c of connections) {
+      set.add(`${c.host}:${c.port}:${c.user}`);
+    }
+    return set;
+  }, [connections]);
+
   const handleExport = async () => {
     if (!storeMasterPassword) {
       toast.error("请先解锁连接库");
@@ -386,6 +461,14 @@ export function HomePage() {
             <FolderOpen className="h-4 w-4" />
             {importing ? t("home.importing") : t("home.importFromSshConfig")}
           </button>
+          <button
+            onClick={() => setMultiImportOpen(true)}
+            className="inline-flex h-10 items-center gap-2 rounded-md border bg-background px-5 text-sm font-medium transition-colors hover:bg-accent"
+            title={t("settings.importMultiSourceHint")}
+          >
+            <FolderSearch className="h-4 w-4" />
+            {t("settings.importMultiSource")}
+          </button>
         </section>
 
         {/* Features */}
@@ -431,6 +514,14 @@ export function HomePage() {
               )}
               {connections.length > 0 && (
                 <>
+                  <button
+                    onClick={handleNewGroup}
+                    className="inline-flex h-7 items-center gap-1 rounded-md border px-2 text-xs hover:bg-accent"
+                    title={t("home.newGroup")}
+                  >
+                    <FolderPlus className="h-3 w-3" />
+                    {t("home.newGroup")}
+                  </button>
                   <button
                     onClick={() => void handleExport()}
                     className="inline-flex h-7 items-center gap-1 rounded-md border px-2 text-xs hover:bg-accent"
@@ -478,23 +569,97 @@ export function HomePage() {
           ) : filteredConnections.length === 0 ? (
             <EmptyState message={connections.length === 0 ? t("home.noSavedConnectionsEmpty") : t("home.noMatchingConnections")} />
           ) : (
-            <div
-              className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3"
-              role="list"
-              aria-label={t("home.savedConnections")}
-            >
-              {filteredConnections.map((conn) => (
-                <ConnectionCard
-                  key={conn.id}
-                  connection={conn}
-                  isConnecting={connectingId === conn.id}
-                  onConnect={() => void handleConnect(conn)}
-                  onEdit={() => openEditDialog(conn)}
-                  onRemove={() => {
-                    if (confirm(t("home.deleteConfirm", { name: conn.name }))) remove(conn.id);
-                  }}
-                />
-              ))}
+            <div className="space-y-4">
+              {/* 收藏 */}
+              {groupedConnections.favorites.length > 0 && (
+                <div className="space-y-2">
+                  <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                    <Star className="h-3.5 w-3.5 text-yellow-500" />
+                    {t("home.favorites")}
+                  </div>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                    {groupedConnections.favorites.map((conn) => (
+                      <ConnectionCard
+                        key={conn.id}
+                        connection={conn}
+                        isConnecting={connectingId === conn.id}
+                        onConnect={() => void handleConnect(conn)}
+                        onEdit={() => openEditDialog(conn)}
+                        onRemove={() => {
+                          if (confirm(t("home.deleteConfirm", { name: conn.name }))) remove(conn.id);
+                        }}
+                        onToggleFavorite={() => void handleToggleFavorite(conn)}
+                      />
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* 分组 */}
+              {groupedConnections.grouped.map(({ group, items }) => {
+                const collapsed = group.collapsed;
+                return (
+                  <div key={group.id} className="space-y-2">
+                    <button
+                      onClick={() => toggleCollapse(group.id)}
+                      className="flex w-full items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground"
+                    >
+                      {collapsed ? (
+                        <ChevronRight className="h-3.5 w-3.5" />
+                      ) : (
+                        <ChevronDown className="h-3.5 w-3.5" />
+                      )}
+                      <Folder className="h-3.5 w-3.5" />
+                      {group.name}
+                      <span className="text-muted-foreground/60">({items.length})</span>
+                    </button>
+                    {!collapsed && (
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                        {items.map((conn) => (
+                          <ConnectionCard
+                            key={conn.id}
+                            connection={conn}
+                            isConnecting={connectingId === conn.id}
+                            onConnect={() => void handleConnect(conn)}
+                            onEdit={() => openEditDialog(conn)}
+                            onRemove={() => {
+                              if (confirm(t("home.deleteConfirm", { name: conn.name }))) remove(conn.id);
+                            }}
+                            onToggleFavorite={() => void handleToggleFavorite(conn)}
+                          />
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+
+              {/* 未分组 */}
+              {groupedConnections.ungrouped.length > 0 && (
+                <div className="space-y-2">
+                  {groupedConnections.favorites.length > 0 || groupedConnections.grouped.length > 0 ? (
+                    <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                      <Server className="h-3.5 w-3.5" />
+                      {t("home.ungrouped")}
+                    </div>
+                  ) : null}
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                    {groupedConnections.ungrouped.map((conn) => (
+                      <ConnectionCard
+                        key={conn.id}
+                        connection={conn}
+                        isConnecting={connectingId === conn.id}
+                        onConnect={() => void handleConnect(conn)}
+                        onEdit={() => openEditDialog(conn)}
+                        onRemove={() => {
+                          if (confirm(t("home.deleteConfirm", { name: conn.name }))) remove(conn.id);
+                        }}
+                        onToggleFavorite={() => void handleToggleFavorite(conn)}
+                      />
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </section>
@@ -655,6 +820,15 @@ export function HomePage() {
         </div>
       )}
 
+      {/* 多源连接导入对话框（DBeaver / DataGrip / 自动扫描） */}
+      {multiImportOpen && (
+        <ImportMultiSourceDialog
+          existingKeys={existingKeys}
+          onClose={() => setMultiImportOpen(false)}
+          onApply={handleMultiImportApply}
+        />
+      )}
+
       {/* 新建/编辑连接对话框（自定义轻量） */}
       {dialog !== "closed" && (
         <div
@@ -789,6 +963,38 @@ export function HomePage() {
                   onChange={(e) => setTagsInput(e.target.value)}
                   className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus:border-primary"
                 />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-1.5">
+                  <label htmlFor="group" className="text-xs font-medium">
+                    {t("home.group")}
+                  </label>
+                  <select
+                    id="group"
+                    value={groupIdInput ?? ""}
+                    onChange={(e) => setGroupIdInput(e.target.value || null)}
+                    className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus:border-primary"
+                  >
+                    <option value="">{t("home.noGroup")}</option>
+                    {connectionGroups.map((g) => (
+                      <option key={g.id} value={g.id}>{g.name}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium">{t("home.favorite")}</label>
+                  <button
+                    type="button"
+                    onClick={() => setFavoriteInput(!favoriteInput)}
+                    className={cn(
+                      "flex h-9 w-full items-center gap-2 rounded-md border px-3 text-sm transition-colors",
+                      favoriteInput ? "border-yellow-500/50 bg-yellow-500/5" : "hover:bg-accent"
+                    )}
+                  >
+                    <Star className={cn("h-3.5 w-3.5", favoriteInput ? "fill-yellow-500 text-yellow-500" : "text-muted-foreground")} />
+                    {favoriteInput ? t("home.favorited") : t("home.notFavorited")}
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -1002,12 +1208,14 @@ function ConnectionCard({
   onConnect,
   onEdit,
   onRemove,
+  onToggleFavorite,
 }: {
   connection: SavedConnection;
   isConnecting?: boolean;
   onConnect: () => void;
   onEdit: () => void;
   onRemove: () => void;
+  onToggleFavorite?: () => void;
 }) {
   const { t } = useTranslation();
   return (
@@ -1021,7 +1229,12 @@ function ConnectionCard({
           <Server className="h-4 w-4" />
         </div>
         <div className="min-w-0 flex-1">
-          <div className="truncate text-sm font-medium">{c.name}</div>
+          <div className="flex items-center gap-1">
+            <span className="truncate text-sm font-medium">{c.name}</span>
+            {c.favorite && (
+              <Star className="h-3 w-3 shrink-0 fill-yellow-500 text-yellow-500" />
+            )}
+          </div>
           <div className="truncate text-xs text-muted-foreground">
             {c.user}@{c.host}:{c.port}
           </div>
@@ -1047,6 +1260,19 @@ function ConnectionCard({
           ariaLabel={`${isConnecting ? t("home.connecting") : t("home.connect")} ${c.name}`}
         />
         <div className="flex-1" />
+        {onToggleFavorite && (
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleFavorite();
+            }}
+            className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity hover:bg-accent hover:text-foreground group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            aria-label={`${t("home.favorite")} ${c.name}`}
+            title={t("home.favorite")}
+          >
+            <Star className={cn("h-3 w-3", c.favorite ? "fill-yellow-500 text-yellow-500" : "")} />
+          </button>
+        )}
         <button
           onClick={(e) => {
             e.stopPropagation();

@@ -515,9 +515,13 @@ export function DatabasePage() {
                   <DatabaseIcon
                     className={cn(
                       "h-3.5 w-3.5 shrink-0",
-                      c.config.dbType === "mysql"
-                        ? "text-orange-500"
-                        : "text-blue-500",
+                      c.config.dbType === "mysql" && "text-orange-500",
+                      (c.config.dbType === "postgresql" || c.config.dbType === "oscar") && "text-blue-600",
+                      c.config.dbType === "redis" && "text-red-500",
+                      c.config.dbType === "mongodb" && "text-emerald-600",
+                      c.config.dbType === "influxdb" && "text-indigo-500",
+                      c.config.dbType === "oracle" && "text-fuchsia-600",
+                      c.config.dbType === "sqlite" && "text-slate-500",
                     )}
                   />
                   <div className="min-w-0 flex-1">
@@ -657,6 +661,11 @@ export function DatabasePage() {
           <div className="flex h-1/2 min-h-[180px] flex-col border-b">
             <div className="flex h-8 shrink-0 items-center gap-2 border-b bg-card/30 px-3">
               <span className="text-xs font-medium">{t("database.sqlEditor")}</span>
+              {activeConn && (
+                <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                  {editorDbTypeLabel(activeConn.config.dbType)}
+                </span>
+              )}
               <span className="text-[10px] text-muted-foreground">
                 {t("database.runShortcut")}
               </span>
@@ -878,6 +887,41 @@ function ConnectionDialog({
       .then(setSshSessions)
       .catch(() => {});
   }, []);
+
+  // P2-1：切换 dbType 时联动 port/username/database 以及 tunnel 默认 remotePort
+  useEffect(() => {
+    const defaults: Record<
+      DbType,
+      { port: number; username: string; database: string; label: string; needUsername: boolean }
+    > = {
+      mysql: { port: 3306, username: "root", database: "", label: "MySQL", needUsername: true },
+      postgresql: { port: 5432, username: "postgres", database: "", label: "PostgreSQL", needUsername: true },
+      oscar: { port: 5432, username: "oscar", database: "oscar", label: "Oscar", needUsername: true },
+      sqlite: { port: 0, username: "", database: "", label: "SQLite", needUsername: false },
+      redis: { port: 6379, username: "", database: "0", label: "Redis", needUsername: false },
+      mongodb: { port: 27017, username: "", database: "admin", label: "MongoDB", needUsername: true },
+      influxdb: { port: 8086, username: "admin", database: "", label: "InfluxDB", needUsername: true },
+      oracle: { port: 1521, username: "system", database: "orcl", label: "Oracle", needUsername: true },
+    };
+    const d = defaults[form.dbType];
+    setTunnelCfg((prev) => ({ ...prev, remotePort: d.port }));
+    // 仅在首次（值为默认 MySQL 或默认 Redis 等）时覆盖，避免破坏用户已编辑
+    setForm((prev) => ({
+      ...prev,
+      port: d.port === 0 ? prev.port : d.port,
+      // 只有当 username 等于旧类型的默认值时才覆盖，避免用户自定义值被误改
+      username:
+        prev.username === "" ||
+        prev.username === "root" ||
+        prev.username === "postgres" ||
+        prev.username === "oscar" ||
+        prev.username === "admin" ||
+        prev.username === "system"
+          ? d.username
+          : prev.username,
+      database: d.database,
+    }));
+  }, [form.dbType]);
 
   /** 构造当前表单的完整 config */
   const buildConfig = (): DbConnectionConfig => ({
@@ -1404,4 +1448,26 @@ function SavedPanel({
       )}
     </div>
   );
+}
+
+/** P2-1：SQL 编辑器标签页内的 dbType 微标签显示名 */
+function editorDbTypeLabel(dbType: DbType): string {
+  switch (dbType) {
+    case "mysql":
+      return "SQL (MySQL)";
+    case "postgresql":
+      return "SQL (PostgreSQL)";
+    case "oscar":
+      return "SQL (Oscar)";
+    case "sqlite":
+      return "SQL (SQLite)";
+    case "oracle":
+      return "SQL (Oracle)";
+    case "redis":
+      return "Redis";
+    case "mongodb":
+      return "MongoDB Shell";
+    case "influxdb":
+      return "InfluxQL";
+  }
 }

@@ -1,11 +1,14 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
-import { ArrowLeft, Sun, Moon, Monitor, Languages, Terminal, Shield, Activity, FolderOpen } from "lucide-react";
+import { ArrowLeft, Sun, Moon, Monitor, Languages, Terminal, Shield, Activity, FolderOpen, Check, Network, ShieldCheck, RefreshCcw } from "lucide-react";
 import { useThemeStore, type Theme } from "@/stores/themeStore";
 import { cn } from "@/lib/utils";
 import { isEnabled, setEnabled, getSentryDsn, setSentryDsn } from "@/lib/telemetry";
-import { configApi } from "@/lib/tauri";
+import { configApi, type AppConfig } from "@/lib/tauri";
+import { TERMINAL_THEMES, type TerminalThemeName } from "@/lib/terminalThemes";
+import { KnownHostsPanel } from "@/components/Settings/KnownHostsPanel";
+import { UpdaterPanel } from "@/components/Settings/UpdaterPanel";
 
 /**
  * 设置页 - 极简分栏
@@ -14,15 +17,17 @@ import { configApi } from "@/lib/tauri";
  */
 export function SettingsPage() {
   const { t, i18n } = useTranslation();
-  const { theme, setTheme } = useThemeStore();
-  const [section, setSection] = useState<"appearance" | "terminal" | "security">(
+  const { theme, setTheme, terminalTheme, setTerminalTheme } = useThemeStore();
+  const [section, setSection] = useState<"appearance" | "terminal" | "ssh" | "security" | "about">(
     "appearance"
   );
 
   const sections = [
     { id: "appearance" as const, icon: Sun, label: t("settings.appearance") },
     { id: "terminal" as const, icon: Terminal, label: t("settings.terminal") },
+    { id: "ssh" as const, icon: Network, label: t("settings.ssh") },
     { id: "security" as const, icon: Shield, label: t("settings.security") },
+    { id: "about" as const, icon: RefreshCcw, label: t("settings.about") },
   ];
 
   return (
@@ -100,6 +105,53 @@ export function SettingsPage() {
 
           {section === "terminal" && (
             <>
+              <Section title={t("settings.terminalColorTheme")}>
+                <p className="mb-3 text-xs text-muted-foreground">
+                  {t("settings.terminalThemeHint")}
+                </p>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                  {TERMINAL_THEMES.map((preset) => {
+                    const selected = terminalTheme === preset.name;
+                    return (
+                      <button
+                        key={preset.name}
+                        onClick={() => setTerminalTheme(preset.name as TerminalThemeName)}
+                        className={cn(
+                          "group relative flex flex-col gap-1.5 rounded-md border p-2 text-left transition-colors",
+                          selected ? "border-primary ring-1 ring-primary" : "hover:bg-accent"
+                        )}
+                      >
+                        <div
+                          className="flex h-8 items-center gap-1 rounded px-1.5"
+                          style={{ backgroundColor: preset.theme.background }}
+                        >
+                          <span
+                            className="font-mono text-[10px]"
+                            style={{ color: preset.theme.foreground }}
+                          >
+                            {t(preset.labelKey)}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-0.5 px-1">
+                          {(["red", "green", "yellow", "blue", "magenta", "cyan"] as const).map((c) => (
+                            <span
+                              key={c}
+                              className="h-2 w-2 rounded-full"
+                              style={{ backgroundColor: (preset.theme as Record<string, string>)[c] }}
+                            />
+                          ))}
+                        </div>
+                        {selected && (
+                          <span className="absolute right-1.5 top-1.5 flex h-4 w-4 items-center justify-center rounded-full bg-primary text-primary-foreground">
+                            <Check className="h-3 w-3" />
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </Section>
+
               <Section title={t("settings.fontFamily")}>
                 <input
                   type="text"
@@ -128,6 +180,17 @@ export function SettingsPage() {
             </>
           )}
 
+          {section === "ssh" && (
+            <>
+              <Section title={t("terminal.keepaliveInterval")}>
+                <p className="mb-3 text-xs text-muted-foreground">
+                  {t("terminal.keepaliveIntervalHint")}
+                </p>
+                <KeepaliveIntervalInput />
+              </Section>
+            </>
+          )}
+
           {section === "security" && (
             <Section title="加密">
               <div className="space-y-2 text-sm">
@@ -136,6 +199,19 @@ export function SettingsPage() {
                 <Row label="本地存储" value="~/.local/share/ssh-echo/" />
                 <Row label="系统密钥库" value="已启用" success />
               </div>
+            </Section>
+          )}
+
+          {section === "security" && (
+            <Section
+              title={
+                <span className="flex items-center gap-2">
+                  <ShieldCheck className="h-4 w-4" />
+                  {t("settings.knownHosts")}
+                </span>
+              }
+            >
+              <KnownHostsPanel />
             </Section>
           )}
 
@@ -174,6 +250,19 @@ export function SettingsPage() {
                   查看日志目录
                 </button>
               </div>
+            </Section>
+          )}
+
+          {section === "about" && (
+            <Section
+              title={
+                <span className="flex items-center gap-2">
+                  <RefreshCcw className="h-4 w-4" />
+                  {t("settings.aboutUpdates")}
+                </span>
+              }
+            >
+              <UpdaterPanel />
             </Section>
           )}
         </div>
@@ -279,6 +368,86 @@ function Row({ label, value, success }: { label: string; value: string; success?
     <div className="flex items-center justify-between border-b border-border/50 py-1.5 last:border-0">
       <span className="text-muted-foreground">{label}</span>
       <span className={cn("font-mono", success && "text-green-600")}>{value}</span>
+    </div>
+  );
+}
+
+/**
+ * P1-3：SSH 心跳间隔输入框
+ *
+ * - 加载时从后端 AppConfig 读取 keepaliveInterval
+ * - 修改时防抖（500ms）后调用 configApi.set 持久化
+ * - 0 表示禁用心跳保活（前端会显示提示）
+ */
+function KeepaliveIntervalInput() {
+  const { t } = useTranslation();
+  const [value, setValue] = useState<number>(30);
+  const [loaded, setLoaded] = useState(false);
+  const [saved, setSaved] = useState(false);
+
+  // 初始化加载
+  useEffect(() => {
+    let disposed = false;
+    configApi
+      .get()
+      .then((cfg: AppConfig) => {
+        if (disposed) return;
+        setValue(cfg.ssh.keepaliveInterval);
+        setLoaded(true);
+      })
+      .catch(() => {
+        if (!disposed) setLoaded(true);
+      });
+    return () => {
+      disposed = true;
+    };
+  }, []);
+
+  // 防抖保存
+  useEffect(() => {
+    if (!loaded) return;
+    const timer = window.setTimeout(async () => {
+      try {
+        const cfg = await configApi.get();
+        const next: AppConfig = {
+          ...cfg,
+          ssh: { ...cfg.ssh, keepaliveInterval: value },
+        };
+        await configApi.set(next);
+        setSaved(true);
+        window.setTimeout(() => setSaved(false), 1500);
+      } catch {
+        // 静默失败：保存失败时不打扰用户
+      }
+    }, 500);
+    return () => window.clearTimeout(timer);
+  }, [value, loaded]);
+
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center gap-2">
+        <input
+          type="number"
+          min={0}
+          max={3600}
+          step={5}
+          value={value}
+          onChange={(e) => {
+            const v = Number(e.target.value);
+            if (Number.isFinite(v) && v >= 0) setValue(v);
+          }}
+          disabled={!loaded}
+          className="flex h-9 w-32 rounded-md border border-input bg-background px-3 text-sm outline-none focus:border-primary disabled:opacity-50"
+        />
+        {saved && (
+          <span className="text-xs text-green-600">{t("common.success")}</span>
+        )}
+      </div>
+      {value === 0 && (
+        <p className="text-xs text-amber-600">
+          {t("terminal.keepaliveDisabled")}
+        </p>
+      )}
     </div>
   );
 }

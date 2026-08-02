@@ -108,6 +108,12 @@ export const sshApi = {
   resizeShell: (sessionId: string, cols: number, rows: number) =>
     invokeToast<void>("ssh_resize_shell", { sessionId, cols, rows }),
   listSessions: () => invokeToast<SshSession[]>("ssh_list_sessions"),
+  /** 重连会话（使用后端保存的 HostConfig 重建连接） */
+  reconnect: (sessionId: string) =>
+    invokeToast<void>("ssh_reconnect", { sessionId }),
+  /** 查询会话详情（含状态） */
+  sessionInfo: (sessionId: string) =>
+    invokeSilent<SshSessionInfo | null>("ssh_session_info", { sessionId }),
   importFromConfig: () => invokeToast<HostConfig[]>("ssh_import_config"),
   /** 获取命令补全建议 */
   autocomplete: (query: string, limit = 20) =>
@@ -257,12 +263,26 @@ export const sftpApi = {
   /** 列出目录内容 */
   listDir: (sessionId: string, path: string) =>
     invokeToast<SftpFileEntry[]>("sftp_list_dir", { sessionId, path }),
-  /** 读取文件（返回字节数组） */
+  /** 读取文件（返回字节数组，一次性；小文件用） */
   readFile: (sessionId: string, path: string) =>
     invokeToast<number[]>("sftp_read_file", { sessionId, path }),
-  /** 写入文件 */
+  /** 写入文件（一次性，小文件用） */
   writeFile: (sessionId: string, path: string, contents: number[]) =>
     invokeToast<void>("sftp_write_file", { sessionId, path, contents }),
+  /** 查询文件元信息（size/mtime），不存在时返回 null — 用于断点续传判断 */
+  stat: (sessionId: string, path: string) =>
+    invokeSilent<SftpFileStat | null>("sftp_stat", { sessionId, path }),
+  /** 读取指定范围字节（大文件分块下载） */
+  readRange: (sessionId: string, path: string, offset: number, length: number) =>
+    invokeSilent<number[]>("sftp_read_range", { sessionId, path, offset, length }),
+  /** 在指定 offset 写入块（大文件分块上传/断点续传） */
+  writeRange: (
+    sessionId: string,
+    path: string,
+    offset: number,
+    mode: "overwrite" | "append",
+    data: number[],
+  ) => invokeSilent<number>("sftp_write_range", { sessionId, path, offset, mode, data }),
   /** 创建目录 */
   createDir: (sessionId: string, path: string) =>
     invokeToast<void>("sftp_create_dir", { sessionId, path }),
@@ -318,6 +338,27 @@ export const dockerApi = {
     invokeToast<Record<string, unknown>>("docker_system_info", { sessionId }),
 };
 
+// ============= Monitor =============
+export interface SystemMetrics {
+  timestamp: number;
+  cpuPercent: number;
+  memoryUsed: number;
+  memoryTotal: number;
+  diskUsed: number;
+  diskTotal: number;
+  networkRx: number;
+  networkTx: number;
+  loadAvg: [number, number, number];
+  uptime: number;
+  hostname?: string;
+}
+
+export const monitorApi = {
+  /** 采集一次服务器指标（CPU / MEM / DISK / NET） */
+  collectMetrics: (sessionId: string) =>
+    invokeSilent<SystemMetrics>("monitor_collect_metrics", { sessionId }),
+};
+
 // ============= Config =============
 export const configApi = {
   get: () => invokeToast<AppConfig>("config_get"),
@@ -339,6 +380,20 @@ export const keychainApi = {
     invokeToast<void>("keychain_delete_master_password"),
 };
 
+// ============= SSH Keys =============
+export const sshKeyApi = {
+  /** 列出所有已管理的 SSH 密钥（仅元数据） */
+  list: () => invokeSilent<SshKey[]>("ssh_key_list"),
+  /** 导入（注册）一个已存在的私钥文件；passphrase 仅用于解析验证，不落盘 */
+  import: (name: string, path: string, passphrase?: string) =>
+    invokeToast<SshKey>("ssh_key_import", { name, path, passphrase }),
+  /** 测试私钥文件能否解析（不持久化） */
+  test: (path: string, passphrase?: string) =>
+    invokeToast<SshKeyInfo>("ssh_key_test", { path, passphrase }),
+  /** 删除已管理的密钥（仅移除元数据，不删除私钥文件） */
+  delete: (id: string) => invokeToast<boolean>("ssh_key_delete", { id }),
+};
+
 // ============= Types =============
 
 export interface SshConnectConfig {
@@ -354,6 +409,15 @@ export interface SshConnectConfig {
 }
 
 export interface SshSession {
+  id: string;
+  host: string;
+  username: string;
+  status: string;
+  createdAt: number;
+}
+
+/** 会话详情（含状态，由后端 SessionInfo 序列化） */
+export interface SshSessionInfo {
   id: string;
   host: string;
   username: string;
@@ -580,6 +644,14 @@ export interface SftpFileEntry {
   permissions: string;
 }
 
+/** P2-2：SFTP 文件元信息（用于断点续传检测已上传字节数） */
+export interface SftpFileStat {
+  size: number;
+  modified: number;
+  isDir: boolean;
+  permissions: string;
+}
+
 // ============= Docker Types =============
 
 export interface DockerContainer {
@@ -637,4 +709,39 @@ export interface SavedConnection {
   identityFile?: string;
   passphrase?: string;
   tags: string[];
+  groupId?: string | null;
+  favorite?: boolean;
+}
+
+// ============= SSH Key Types =============
+
+/** 已管理的 SSH 密钥（元数据，不含私钥本体） */
+export interface SshKey {
+  id: string;
+  name: string;
+  /** ed25519 / rsa-sha2-512 / ecdsa-sha2-nistp256 等 */
+  keyType: string;
+  /** SHA256:base64 格式指纹 */
+  fingerprint: string;
+  /** 私钥文件路径（原位引用，不复制） */
+  path: string;
+  /** OpenSSH 格式公钥文本（"ssh-ed25519 AAAA... comment"） */
+  publicKey: string;
+  /** 私钥是否需要 passphrase */
+  hasPassphrase: boolean;
+  /** 密钥长度（bits） */
+  bits?: number | null;
+  /** 注释（公钥末尾 comment 字段） */
+  comment?: string | null;
+  addedAt: number;
+}
+
+/** 解析私钥文件得到的瞬时信息（不持久化） */
+export interface SshKeyInfo {
+  keyType: string;
+  fingerprint: string;
+  publicKey: string;
+  hasPassphrase: boolean;
+  bits?: number | null;
+  comment?: string | null;
 }

@@ -39,6 +39,9 @@ pub enum Error {
     #[error("Docker error: {0}")]
     Docker(String),
 
+    #[error("Monitor error: {0}")]
+    Monitor(String),
+
     #[error("Other: {0}")]
     Other(String),
 }
@@ -62,6 +65,7 @@ impl Serialize for Error {
             Serde(String),
             Database(&'a str),
             Docker(&'a str),
+            Monitor(&'a str),
             Other(&'a str),
         }
 
@@ -77,6 +81,7 @@ impl Serialize for Error {
             Error::Serde(e) => ErrorRepr::Serde(e.to_string()),
             Error::Database(m) => ErrorRepr::Database(m),
             Error::Docker(m) => ErrorRepr::Docker(m),
+            Error::Monitor(m) => ErrorRepr::Monitor(m),
             Error::Other(m) => ErrorRepr::Other(m),
         };
         repr.serialize(serializer)
