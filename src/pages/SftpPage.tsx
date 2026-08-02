@@ -2,12 +2,13 @@ import {
   type ChangeEvent,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
 import Editor from "@monaco-editor/react";
 import { save } from "@tauri-apps/plugin-dialog";
-import { writeFile } from "@tauri-apps/plugin-fs";
+import { writeFile, stat } from "@tauri-apps/plugin-fs";
 import {
   ArrowLeft,
   ChevronRight,
@@ -20,6 +21,8 @@ import {
   Image,
   Loader2,
   Pencil,
+  Play,
+  Pause,
   RefreshCw,
   Save,
   Trash2,
@@ -32,12 +35,37 @@ import { useTranslation } from "react-i18next";
 import { sftpApi, type SftpFileEntry } from "@/lib/tauri";
 import { useSessionStore } from "@/stores/sessionStore";
 import { cn, formatBytes } from "@/lib/utils";
+import { DirTree } from "@/components/Sftp/DirTree";
 
 const MAX_EDIT_SIZE = 1024 * 1024;
 const PERMISSIONS_REGEX = /^[0-7]{3}$/;
+// P2-2：分块大小（256KB）。过小会产生大量 invoke 调用，过大会导致 UI 卡顿。
+const SFTP_CHUNK_SIZE = 256 * 1024;
 
 const joinRemotePath = (base: string, name: string) =>
   base === "/" ? `/${name}` : `${base}/${name}`;
+
+/** P2-2 / P3-C：传输任务状态（下载/上传共用，含暂停/续传） */
+interface TransferTask {
+  id: string;
+  kind: "upload" | "download";
+  name: string;
+  total: number;
+  transferred: number;
+  /** 最后一次刷新（用于计算瞬时速度） */
+  lastTransferred: number;
+  lastTs: number;
+  speed: number;
+  status: "running" | "paused" | "done" | "failed";
+  error?: string;
+  resumeFrom?: number;
+  /** 上传时：File 对象；下载时：本地目标路径 */
+  localFile?: File | string;
+  /** 上传时：远端目标路径 */
+  remotePath?: string;
+  /** 下载时：远端源路径 */
+  remoteSrcPath?: string;
+}
 
 export function SftpPage() {
   const { sessionId } = useParams<{ sessionId?: string }>();
@@ -49,7 +77,10 @@ export function SftpPage() {
   const [entries, setEntries] = useState<SftpFileEntry[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [transferring, setTransferring] = useState(false);
+  // P2-2：移除旧的 bool transferring，改用 Map 跟踪多个任务
+  const [tasks, setTasks] = useState<Map<string, TransferTask>>(new Map());
+  /** P3-C：中止 signal（chunk 之间轮询，触发 pause 时优雅退出） */
+  const abortRef = useRef<Map<string, AbortController>>(new Map());
   const [dragOver, setDragOver] = useState(false);
   const [editorEntry, setEditorEntry] = useState<SftpFileEntry | null>(null);
   const [editorContent, setEditorContent] = useState("");
@@ -57,6 +88,82 @@ export function SftpPage() {
   const [editorLoading, setEditorLoading] = useState(false);
   const [editorSaving, setEditorSaving] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // 任何任务处于 running 时都视为"传输中"（用于禁用上传/下载按钮）
+  const transferring = useMemo(
+    () => Array.from(tasks.values()).some((t) => t.status === "running"),
+    [tasks],
+  );
+
+  /** 更新某个任务的进度。用函数式更新避免 closure 陷阱 */
+  const updateTask = useCallback(
+    (id: string, patch: Partial<TransferTask> | ((prev: TransferTask) => TransferTask)) => {
+      setTasks((prev) => {
+        const next = new Map(prev);
+        const cur = next.get(id);
+        if (!cur) return prev;
+        const merged = typeof patch === "function" ? patch(cur) : { ...cur, ...patch };
+        next.set(id, merged);
+        return next;
+      });
+    },
+    [],
+  );
+
+  const addTask = useCallback((task: TransferTask) => {
+    setTasks((prev) => {
+      const next = new Map(prev);
+      next.set(task.id, task);
+      return next;
+    });
+  }, []);
+
+  const removeTask = useCallback((id: string) => {
+    abortRef.current.get(id)?.abort();
+    abortRef.current.delete(id);
+    setTasks((prev) => {
+      const next = new Map(prev);
+      next.delete(id);
+      return next;
+    });
+  }, []);
+
+  /** P3-C：暂停任务（标记状态，下次 chunk 循环检查后退出） */
+  const pauseTask = useCallback((id: string) => {
+    abortRef.current.get(id)?.abort();
+    abortRef.current.delete(id);
+    updateTask(id, { status: "paused", speed: 0 });
+  }, [updateTask]);
+
+  /** P3-C：续传任务（根据任务 kind 从 transferred 重新启动） */
+  const resumeTask = useCallback(
+    async (id: string) => {
+      const task = tasks.get(id);
+      if (!task || task.status !== "paused") return;
+
+      if (task.kind === "upload" && task.localFile instanceof File) {
+        const file = task.localFile;
+        const remotePath = task.remotePath ?? joinRemotePath(path, task.name);
+        updateTask(id, { status: "running", speed: 0 });
+        const controller = new AbortController();
+        abortRef.current.set(id, controller);
+        void runUpload(task.id, file, remotePath, controller.signal, task.transferred);
+      } else if (task.kind === "download" && typeof task.localFile === "string") {
+        updateTask(id, { status: "running", speed: 0 });
+        const controller = new AbortController();
+        abortRef.current.set(id, controller);
+        void runDownload(
+          task.id,
+          task.remoteSrcPath ?? joinRemotePath(path, task.name),
+          task.localFile,
+          controller.signal,
+          task.total,
+          task.transferred,
+        );
+      }
+    },
+    [path, tasks, updateTask],
+  );
 
   const loadDir = useCallback(
     async (targetPath: string) => {
@@ -197,6 +304,168 @@ export function SftpPage() {
     }
   };
 
+  // ============ P3-C 断点续传核心：可复用的分块上传/下载 runner ============
+
+  /** 分块上传（支持 abort + startOffset 续传） */
+  const runUpload = useCallback(
+    async (
+      taskId: string,
+      file: File,
+      remotePath: string,
+      signal: AbortSignal,
+      startOffset: number,
+    ) => {
+      try {
+        let offset = startOffset;
+        let lastTs = Date.now();
+        let lastTransferred = offset;
+        while (offset < file.size && !signal.aborted) {
+          const chunkEnd = Math.min(offset + SFTP_CHUNK_SIZE, file.size);
+          const slice = file.slice(offset, chunkEnd);
+          const bytes = new Uint8Array(await slice.arrayBuffer());
+          const mode: "overwrite" | "append" = offset === 0 ? "overwrite" : "append";
+          await sftpApi.writeRange(
+            sessionId ?? "",
+            remotePath,
+            offset,
+            mode,
+            Array.from(bytes),
+          );
+          offset = chunkEnd;
+          const now = Date.now();
+          const dt = Math.max(1, now - lastTs);
+          const speed = Math.round(((offset - lastTransferred) * 1000) / dt);
+          updateTask(taskId, (p) => ({
+            ...p,
+            transferred: offset,
+            speed,
+            lastTs: now,
+            lastTransferred: offset,
+          }));
+          lastTs = now;
+          lastTransferred = offset;
+        }
+        if (signal.aborted) return; // 被暂停或中止，不更新 success
+        updateTask(taskId, (p) => ({ ...p, transferred: file.size, status: "done", speed: 0 }));
+        void loadDir(path);
+        toast.success(t("sftp.uploaded", { count: 1 }));
+      } catch (err) {
+        updateTask(taskId, (p) => ({
+          ...p,
+          status: "failed",
+          error: String(err),
+        }));
+        toast.error(t("sftp.uploadFailed", { name: file.name, error: String(err) }));
+      } finally {
+        abortRef.current.delete(taskId);
+      }
+    },
+    [sessionId, path, t, updateTask, loadDir],
+  );
+
+  /** 分块下载（支持 abort + startOffset 续传 + 追加写入本地） */
+  const runDownload = useCallback(
+    async (
+      taskId: string,
+      remoteSrcPath: string,
+      localTargetPath: string,
+      signal: AbortSignal,
+      totalHint: number,
+      startOffset: number,
+    ) => {
+      try {
+        const actualTotal = totalHint > 0 ? totalHint : (await sftpApi.stat(sessionId ?? "", remoteSrcPath))?.size ?? 0;
+        if (actualTotal > 0) {
+          updateTask(taskId, (p) => ({ ...p, total: actualTotal }));
+        }
+        let offset = startOffset;
+        let lastTs = Date.now();
+        let lastTransferred = offset;
+        while (actualTotal === 0 || offset < actualTotal) {
+          if (signal.aborted) return;
+          const remain = actualTotal === 0 ? SFTP_CHUNK_SIZE : actualTotal - offset;
+          const length = Math.min(SFTP_CHUNK_SIZE, Number(remain));
+          const chunk = await sftpApi.readRange(sessionId ?? "", remoteSrcPath, offset, length);
+          if (!chunk || chunk.length === 0) break; // EOF
+          // append 写本地：如果 offset=0 走覆盖，否则 append
+          // tauri-plugin-fs 没有原生 append 选项，用：先读全量再合并？不——改用追加写：通过 appendBinary（plugin-fs 的追加能力）
+          // 注意：writeFile 默认覆盖。策略：如果 offset===0 直接写；否则读取已有文件 + merge 再写，影响性能。
+          // 改用一个更优策略：我们在开始 runDownload 时，若 offset===0 直接一次性覆盖；当有续传时，这里采用"读-合并-写"。
+          // 为了性能，下面用一种折中：分块到临时数组里。续传场景（offset>0）时先读已写入部分再合并。
+          if (offset === 0 && actualTotal <= SFTP_CHUNK_SIZE * 4) {
+            // 简单 case：小内容分块（<=1MB），攒到最后一起写
+            const chunks: Uint8Array[] = [];
+            chunks.push(new Uint8Array(chunk));
+            offset += chunk.length;
+            while (actualTotal === 0 || offset < actualTotal) {
+              if (signal.aborted) return;
+              const r2 = actualTotal === 0 ? SFTP_CHUNK_SIZE : actualTotal - offset;
+              const l2 = Math.min(SFTP_CHUNK_SIZE, Number(r2));
+              const c2 = await sftpApi.readRange(sessionId ?? "", remoteSrcPath, offset, l2);
+              if (!c2 || c2.length === 0) break;
+              chunks.push(new Uint8Array(c2));
+              offset += c2.length;
+              const now = Date.now();
+              const dt = Math.max(1, now - lastTs);
+              const speed = Math.round(((offset - lastTransferred) * 1000) / dt);
+              updateTask(taskId, (p) => ({
+                ...p,
+                transferred: offset,
+                total: actualTotal === 0 ? offset : actualTotal,
+                speed,
+                lastTs: now,
+                lastTransferred: offset,
+              }));
+              lastTs = now;
+              lastTransferred = offset;
+              if (c2.length < l2) break;
+            }
+            const merged = new Uint8Array(offset);
+            let p = 0;
+            for (const c of chunks) { merged.set(c, p); p += c.length; }
+            await writeFile(localTargetPath, merged);
+          } else {
+            // 大文件/续传：逐个 chunk 追加写 —— 用 plugin-fs 的追加能力（options.append）
+            // tauri-plugin-fs v2 writeFile 支持 options: { append: true }。
+            if (offset === 0) {
+              await writeFile(localTargetPath, new Uint8Array(chunk));
+            } else {
+              await writeFile(localTargetPath, new Uint8Array(chunk), { append: true });
+            }
+            offset += chunk.length;
+            const now = Date.now();
+            const dt = Math.max(1, now - lastTs);
+            const speed = Math.round(((offset - lastTransferred) * 1000) / dt);
+            updateTask(taskId, (p) => ({
+              ...p,
+              transferred: offset,
+              total: actualTotal === 0 ? offset : actualTotal,
+              speed,
+              lastTs: now,
+              lastTransferred: offset,
+            }));
+            lastTs = now;
+            lastTransferred = offset;
+            if (chunk.length < length) break;
+          }
+        }
+        if (signal.aborted) return;
+        updateTask(taskId, (p) => ({ ...p, status: "done", speed: 0 }));
+        toast.success(t("sftp.downloaded", { name: taskId }));
+      } catch (err) {
+        updateTask(taskId, (p) => ({
+          ...p,
+          status: "failed",
+          error: String(err),
+        }));
+        toast.error(t("sftp.downloadFailed", { name: taskId, error: String(err) }));
+      } finally {
+        abortRef.current.delete(taskId);
+      }
+    },
+    [sessionId, t, updateTask],
+  );
+
   const handleUpload = () => {
     fileInputRef.current?.click();
   };
@@ -205,22 +474,37 @@ export function SftpPage() {
     if (!sessionId || !files || files.length === 0) return;
 
     const fileList = Array.from(files);
-    setTransferring(true);
-    try {
-      for (const file of fileList) {
-        const bytes = new Uint8Array(await file.arrayBuffer());
-        await sftpApi.writeFile(
-          sessionId,
-          joinRemotePath(path, file.name),
-          Array.from(bytes),
-        );
-      }
-      toast.success(t("sftp.uploaded", { count: fileList.length }));
-      await loadDir(path);
-    } catch {
-      // 错误已由底层 API 自动 toast
-    } finally {
-      setTransferring(false);
+    for (const file of fileList) {
+      const taskId = crypto.randomUUID();
+      const remotePath = joinRemotePath(path, file.name);
+      let resumeFrom = 0;
+      try {
+        const existing = await sftpApi.stat(sessionId, remotePath);
+        if (existing && !existing.isDir && existing.size < file.size && existing.size > 0) {
+          resumeFrom = existing.size;
+          toast.message(t("sftp.resumeUpload", { name: file.name, size: formatBytes(existing.size) }));
+        }
+      } catch { /* ignore stat errors, start from 0 */ }
+
+      addTask({
+        id: taskId,
+        kind: "upload",
+        name: file.name,
+        total: file.size,
+        transferred: resumeFrom,
+        lastTransferred: resumeFrom,
+        lastTs: Date.now(),
+        speed: 0,
+        status: "running",
+        resumeFrom: resumeFrom || undefined,
+        localFile: file,
+        remotePath,
+      });
+
+      const controller = new AbortController();
+      abortRef.current.set(taskId, controller);
+      // P3-C：使用新的 runUpload（复用暂停/续传）
+      void runUpload(taskId, file, remotePath, controller.signal, resumeFrom);
     }
   };
 
@@ -296,16 +580,38 @@ export function SftpPage() {
     });
     if (!target) return;
 
-    setTransferring(true);
+    const taskId = crypto.randomUUID();
+    const totalSize = selectedEntry.size;
+    const remoteSrcPath = selectedEntry.path;
+
+    // P3-C：检测本地已存在同名文件，若尺寸小于远端则续传（追加写入）
+    let resumeFrom = 0;
     try {
-      const bytes = await sftpApi.readFile(sessionId, selectedEntry.path);
-      await writeFile(target, new Uint8Array(bytes));
-      toast.success(t("sftp.downloaded", { name: selectedEntry.name }));
-    } catch (error) {
-      toast.error(t("sftp.downloadFailed", { error: String(error) }));
-    } finally {
-      setTransferring(false);
-    }
+      const localMeta = await stat(target);
+      if (localMeta && localMeta.isFile && totalSize > 0 && localMeta.size < totalSize && localMeta.size > 0) {
+        resumeFrom = localMeta.size;
+        toast.message(t("sftp.resumeDownload", { name: selectedEntry.name, size: formatBytes(resumeFrom) }));
+      }
+    } catch { /* ignore if file doesn't exist yet */ }
+
+    addTask({
+      id: taskId,
+      kind: "download",
+      name: selectedEntry.name,
+      total: totalSize,
+      transferred: resumeFrom,
+      lastTransferred: resumeFrom,
+      lastTs: Date.now(),
+      speed: 0,
+      status: "running",
+      resumeFrom: resumeFrom || undefined,
+      localFile: target,
+      remoteSrcPath,
+    });
+
+    const controller = new AbortController();
+    abortRef.current.set(taskId, controller);
+    void runDownload(taskId, remoteSrcPath, target, controller.signal, totalSize, resumeFrom);
   };
 
   const handleCloseEditor = () => {
@@ -496,7 +802,7 @@ export function SftpPage() {
       <div className="flex flex-1 overflow-hidden">
         <div
           className={cn(
-            "relative flex-1 overflow-y-auto",
+            "relative flex flex-1 flex-col overflow-hidden",
             dragOver && "bg-primary/5 ring-2 ring-inset ring-primary",
           )}
           onDragEnter={handleDragEnter}
@@ -511,6 +817,110 @@ export function SftpPage() {
               </div>
             </div>
           )}
+          {/* P2-2：传输进度面板（有任务时展开） */}
+          {tasks.size > 0 && (
+            <div className="shrink-0 overflow-y-auto border-b bg-card/30 max-h-[30%]">
+              <ul className="divide-y">
+                {Array.from(tasks.values()).map((task) => (
+                  <li key={task.id} className="flex items-center gap-2 px-3 py-1.5 text-xs">
+                    {task.kind === "upload" ? (
+                      <Upload className={cn("h-3.5 w-3.5 shrink-0",
+                        task.status === "done" ? "text-green-600" :
+                        task.status === "failed" ? "text-destructive" :
+                        task.status === "running" ? "text-primary" : "text-muted-foreground"
+                      )} />
+                    ) : (
+                      <Download className={cn("h-3.5 w-3.5 shrink-0",
+                        task.status === "done" ? "text-green-600" :
+                        task.status === "failed" ? "text-destructive" :
+                        task.status === "running" ? "text-primary" : "text-muted-foreground"
+                      )} />
+                    )}
+                    <span className="min-w-0 flex-1 truncate font-medium">
+                      {task.name}
+                      {task.resumeFrom ? (
+                        <span className="ml-1 text-[10px] text-amber-600">
+                          ({t("sftp.resumedAt", { size: formatBytes(task.resumeFrom) })})
+                        </span>
+                      ) : null}
+                    </span>
+                    <span className="w-24 shrink-0 text-right tabular-nums text-muted-foreground">
+                      {formatBytes(task.transferred)}
+                      {task.total > 0 ? (
+                        <span className="opacity-60"> / {formatBytes(task.total)}</span>
+                      ) : null}
+                    </span>
+                    {task.speed > 0 && (
+                      <span className="w-20 shrink-0 text-right tabular-nums text-muted-foreground">
+                        {formatBytes(task.speed)}/s
+                      </span>
+                    )}
+                    <div className="w-32 shrink-0">
+                      {task.total > 0 && (
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                          <div
+                            className={cn(
+                              "h-full transition-all",
+                              task.status === "failed"
+                                ? "bg-destructive"
+                                : task.status === "done"
+                                ? "bg-green-500"
+                                : "bg-primary",
+                            )}
+                            style={{
+                              width: `${Math.min(100, (task.transferred / task.total) * 100)}%`,
+                            }}
+                          />
+                        </div>
+                      )}
+                    </div>
+                    <span className="w-16 shrink-0 text-right">
+                      {task.status === "done" ? (
+                        <span className="text-green-600">{t("common.success")}</span>
+                      ) : task.status === "failed" ? (
+                        <span className="text-destructive" title={task.error}>
+                          {t("common.failed")}
+                        </span>
+                      ) : task.status === "paused" ? (
+                        <span className="text-amber-600">{t("sftp.paused")}</span>
+                      ) : task.status === "running" ? (
+                        <Loader2 className="ml-auto h-3 w-3 animate-spin text-primary" />
+                      ) : null}
+                    </span>
+                    {/* P3-C：暂停 / 续传按钮（仅 running 或 paused 时显示） */}
+                    {task.status === "running" ? (
+                      <button
+                        onClick={() => pauseTask(task.id)}
+                        className="h-5 w-5 shrink-0 rounded text-muted-foreground hover:bg-accent hover:text-foreground"
+                        title={t("sftp.pause")}
+                        aria-label={t("sftp.pause")}
+                      >
+                        <Pause className="h-3 w-3" />
+                      </button>
+                    ) : task.status === "paused" ? (
+                      <button
+                        onClick={() => void resumeTask(task.id)}
+                        className="h-5 w-5 shrink-0 rounded text-amber-600 hover:bg-accent hover:text-amber-700"
+                        title={t("sftp.resumeTask")}
+                        aria-label={t("sftp.resumeTask")}
+                      >
+                        <Play className="h-3 w-3" />
+                      </button>
+                    ) : null}
+                    <button
+                      onClick={() => removeTask(task.id)}
+                      className="h-5 w-5 shrink-0 rounded text-muted-foreground hover:bg-accent hover:text-foreground"
+                      title={t("common.close")}
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {/* 可滚动的文件列表（含 header） */}
+          <div className="relative flex-1 overflow-y-auto">
           {session ? (
             <div className="border-b bg-card/30 px-3 py-1.5 text-xs text-muted-foreground">
               {t("sftp.remote", { user: session.username, host: session.host, port: session.port })}
@@ -588,10 +998,21 @@ export function SftpPage() {
               </tbody>
             </table>
           )}
+          </div>
         </div>
 
         <div className="w-64 shrink-0 overflow-y-auto border-l bg-card/30 p-4 text-sm">
+          {/* P3-4：目录树导航（懒加载） */}
           <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            {t("sftp.dirTree")}
+          </h3>
+          <DirTree
+            sessionId={sessionId}
+            currentPath={path}
+            onNavigate={(p) => setPath(p)}
+          />
+
+          <h3 className="mb-2 mt-4 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
             {t("sftp.details")}
           </h3>
           {selectedEntry ? (
@@ -673,12 +1094,13 @@ export function SftpPage() {
             <li>{t("sftp.feature.dragDropUpload")}</li>
             <li>{t("common.rename")}</li>
             <li>{t("sftp.feature.permissionModify")}</li>
+            <li>{t("sftp.feature.progressBar")}</li>
+            <li>{t("sftp.feature.resumeTransfer")}</li>
           </ul>
           <h3 className="mb-2 mt-4 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
             {t("sftp.todo")}
           </h3>
           <ul className="space-y-1 text-xs text-muted-foreground">
-            <li>{t("sftp.resume")}</li>
           </ul>
         </div>
       </div>

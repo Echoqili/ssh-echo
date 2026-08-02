@@ -401,6 +401,183 @@ pub async fn sftp_set_permissions(
     result
 }
 
+// ============ P2-2：分块上传下载支持 ============
+
+/// 文件元信息（用于断点续传检测已上传/已下载字节数）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileStat {
+    pub size: u64,
+    pub modified: i64,
+    pub is_dir: bool,
+    pub permissions: String,
+}
+
+/// 查询文件元信息（size/mtime/is_dir）。
+/// 对于不存在的文件返回 Ok(None)，用于上传前判断"是否已部分存在"以支持断点续传。
+#[tauri::command]
+pub async fn sftp_stat(
+    ssh_state: State<'_, SshState>,
+    session_id: String,
+    path: String,
+) -> Result<Option<FileStat>> {
+    let result: Result<Option<FileStat>> = async {
+        let sftp = create_sftp_session(&ssh_state, &session_id).await?;
+        match sftp.metadata(&path).await {
+            Ok(meta) => Ok(Some(FileStat {
+                size: meta.size.unwrap_or(0),
+                modified: meta.mtime.unwrap_or(0) as i64,
+                is_dir: meta.is_dir(),
+                permissions: format!("{:o}", meta.permissions.unwrap_or(0)),
+            })),
+            Err(e) => {
+                let msg = format!("{e}").to_lowercase();
+                if msg.contains("no such file") || msg.contains("not found") || msg.contains("nosuchfile") {
+                    Ok(None)
+                } else {
+                    Err(Error::Ssh(format!("SFTP stat error: {}", e)))
+                }
+            }
+        }
+    }
+    .await;
+
+    if let Ok(Some(stat)) = &result {
+        audit_sftp(
+            &ssh_state, &session_id, "stat", AuditStatus::Success,
+            format!("Stat SFTP file {}", path),
+            serde_json::json!({ "path": path, "size": stat.size, "isDir": stat.is_dir }),
+        ).await;
+    } else if result.is_err() {
+        audit_sftp(
+            &ssh_state, &session_id, "stat", AuditStatus::Failure,
+            format!("Stat SFTP file {}", path),
+            serde_json::json!({ "path": path, "error": result.as_ref().err().map(|e| e.to_string()) }),
+        ).await;
+    }
+
+    result
+}
+
+/// 读取文件指定字节范围。
+///
+/// - 若 offset + length 超过文件大小，返回剩余字节（不报错）。
+/// - 调用方可以通过 `sftp_stat` 先拿到 total_size，再分 chunk 循环读取。
+#[tauri::command]
+pub async fn sftp_read_range(
+    ssh_state: State<'_, SshState>,
+    session_id: String,
+    path: String,
+    offset: u64,
+    length: u32,
+) -> Result<Vec<u8>> {
+    let result: Result<Vec<u8>> = async {
+        let sftp = create_sftp_session(&ssh_state, &session_id).await?;
+        let mut file = sftp.open(&path).await
+            .map_err(|e| Error::Ssh(format!("SFTP open error: {}", e)))?;
+
+        // AsyncSeek + AsyncRead 读取范围
+        use tokio::io::{AsyncSeekExt, AsyncReadExt};
+        file.seek(std::io::SeekFrom::Start(offset)).await
+            .map_err(|e| Error::Ssh(format!("SFTP seek error: {}", e)))?;
+
+        let mut buf = vec![0u8; length as usize];
+        let mut total_read: usize = 0;
+        while total_read < buf.len() {
+            let n = file.read(&mut buf[total_read..]).await
+                .map_err(|e| Error::Ssh(format!("SFTP read error: {}", e)))?;
+            if n == 0 { break; } // EOF
+            total_read += n;
+        }
+        buf.truncate(total_read);
+
+        Ok(buf)
+    }
+    .await;
+
+    // 只在出错时记录审计；成功避免过多日志（一次下载会调 N 次）
+    if result.is_err() {
+        audit_sftp(
+            &ssh_state, &session_id, "read_range", AuditStatus::Failure,
+            format!("Read SFTP range {}@{}", offset, path),
+            serde_json::json!({ "path": path, "offset": offset, "length": length, "error": result.as_ref().err().map(|e| e.to_string()) }),
+        ).await;
+    }
+
+    result
+}
+
+/// 在指定 offset 写入字节到远程文件（支持断点续传）。
+///
+/// mode:
+/// - `overwrite`：若 offset == 0，先 truncate 文件后再写入（即普通覆盖）；
+///   offset > 0 时行为与 `append` 相同。
+/// - `append`：open 文件后 seek 到 offset 再写入，不 truncate。
+///
+/// 返回值：实际写入的字节数（理论等于 data.len()）。
+#[tauri::command]
+pub async fn sftp_write_range(
+    ssh_state: State<'_, SshState>,
+    session_id: String,
+    path: String,
+    offset: u64,
+    mode: String,
+    data: Vec<u8>,
+) -> Result<u64> {
+    let bytes = data.len() as u64;
+    let result: Result<u64> = async {
+        let sftp = create_sftp_session(&ssh_state, &session_id).await?;
+
+        use tokio::io::{AsyncSeekExt, AsyncWriteExt};
+
+        let mut file = match (mode.as_str(), offset) {
+            ("overwrite", 0) => sftp.create(&path).await
+                .map_err(|e| Error::Ssh(format!("SFTP create error: {}", e)))?,
+            _ => {
+                // 其余情况：以读写方式打开；文件不存在时创建（sftp API 没有 open_options，
+                // 先尝试 open；如果失败且是"not found"，再用 create）
+                match sftp.open(&path).await {
+                    Ok(f) => f,
+                    Err(e) => {
+                        let msg = format!("{e}").to_lowercase();
+                        if msg.contains("no such file") || msg.contains("not found") || msg.contains("nosuchfile") {
+                            sftp.create(&path).await
+                                .map_err(|e2| Error::Ssh(format!("SFTP create error: {}", e2)))?
+                        } else {
+                            return Err(Error::Ssh(format!("SFTP open error: {}", e)));
+                        }
+                    }
+                }
+            }
+        };
+
+        file.seek(std::io::SeekFrom::Start(offset)).await
+            .map_err(|e| Error::Ssh(format!("SFTP seek error: {}", e)))?;
+        file.write_all(&data).await
+            .map_err(|e| Error::Ssh(format!("SFTP write error: {}", e)))?;
+        file.flush().await
+            .map_err(|e| Error::Ssh(format!("SFTP flush error: {}", e)))?;
+
+        Ok(bytes)
+    }
+    .await;
+
+    // 只在出错或首块（offset=0）时记录审计，避免高频调用
+    if result.is_err() || offset == 0 {
+        audit_sftp(
+            &ssh_state, &session_id, "write_range",
+            if result.is_ok() { AuditStatus::Success } else { AuditStatus::Failure },
+            format!("Write SFTP range {}@{}", offset, path),
+            serde_json::json!({
+                "path": path, "offset": offset, "bytes": bytes, "mode": mode,
+                "error": result.as_ref().err().map(|e| e.to_string())
+            }),
+        ).await;
+    }
+
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
