@@ -72,6 +72,28 @@ export function tauriMockScript() {
         case "db_history_add":
           return 1;
         case "ssh_recording_list": return [];
+        case "ssh_key_list": return [];
+        case "ssh_key_test": return {
+          keyType: "ssh-ed25519",
+          fingerprint: "SHA256: mockfingerprintfor testing purposes only",
+          publicKey: "ssh-ed25519 AAAA mock test key",
+          hasPassphrase: false,
+          bits: 256,
+          comment: null
+        };
+        case "ssh_key_import": return {
+          id: "mock-key-" + Date.now(),
+          name: (args && args.name) || "Mock Key",
+          keyType: "ssh-ed25519",
+          fingerprint: "SHA256: mockfingerprintfor testing purposes only",
+          path: (args && args.path) || "/mock/path",
+          publicKey: "ssh-ed25519 AAAA mock test key",
+          hasPassphrase: false,
+          bits: 256,
+          comment: null,
+          addedAt: Math.floor(Date.now() / 1000)
+        };
+        case "ssh_key_delete": return true;
         case "config_get": return {
           theme: "auto",
           language: "zh-CN",

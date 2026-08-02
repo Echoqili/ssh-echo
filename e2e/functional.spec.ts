@@ -22,11 +22,8 @@ test.describe("Functional exploratory tests", () => {
   test("terminal page search button is disabled without active tab", async ({ page }) => {
     await page.goto("/terminal");
     const searchBtn = page.getByTitle(/搜索/i);
-    // Currently the button is not disabled but clicking it does nothing because there is no active tab
-    await searchBtn.click();
-    await page.waitForTimeout(300);
-    // No search input should appear
-    await expect(page.getByPlaceholder(/搜索终端内容/i)).not.toBeVisible();
+    // Search button should be disabled when there is no active tab
+    await expect(searchBtn).toBeDisabled();
   });
 
   test("terminal page snippet panel opens", async ({ page }) => {
@@ -85,5 +82,30 @@ test.describe("Functional exploratory tests", () => {
     await page.setViewportSize({ width: 1024, height: 768 });
     await page.goto("/");
     await expect(page.locator("aside[aria-label=\"主导航\"]")).toBeVisible();
+  });
+
+  test("ssh keys page shows empty state and opens import dialog", async ({ page }) => {
+    await page.goto("/keys");
+    // 空状态文案
+    await expect(page.getByText(/尚未管理任何 SSH 密钥/i)).toBeVisible();
+    // 点击「导入」打开对话框
+    await page.getByRole("button", { name: /导入/i }).first().click();
+    await expect(page.getByRole("heading", { name: /导入 SSH 密钥/i })).toBeVisible();
+    // 名称输入框存在
+    await expect(page.getByPlaceholder(/我的密钥/i)).toBeVisible();
+    // 路径输入框存在
+    await expect(page.getByPlaceholder("~/.ssh/id_ed25519")).toBeVisible();
+  });
+
+  test("ssh keys page import validates required fields", async ({ page }) => {
+    await page.goto("/keys");
+    await page.getByRole("button", { name: /导入/i }).first().click();
+    // 未填名称时导入按钮应禁用
+    const importBtn = page.locator("button", { hasText: /^导入$/ }).last();
+    await expect(importBtn).toBeDisabled();
+    // 填入名称后启用
+    await page.getByPlaceholder(/我的密钥/i).fill("测试密钥");
+    await page.getByPlaceholder("~/.ssh/id_ed25519").fill("/tmp/test_key");
+    await expect(importBtn).toBeEnabled();
   });
 });

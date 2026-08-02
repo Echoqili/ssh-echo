@@ -2,11 +2,190 @@
 
 > 跨日协作笔记：当前进度、待办、上下文，第二天可以直接从这里接着干。
 >
-> 最近更新：2026-07-26（周日）
+> 最近更新：2026-08-02（周日）
 
 ---
 
-## 最新更新（2026-07-26）
+## 最新更新（2026-08-02）
+
+- 当前版本：`v1.1.6`（已通过 sync_version.py 管理）。
+- 实现 P1-1 终端主题预设配色方案（12 个预设主题，含 Xshell / Solarized / Dracula / Monokai 等）。
+- 实现 P1-2 SSH 密钥独立管理页（引用模式：仅记录元数据，不复制私钥本体）。
+- 测试现状：
+  - `pnpm test:unit`：85 passed（新增 9 个终端主题测试）
+  - `pnpm type-check`：✓
+  - `pnpm test:e2e`：51 passed（新增 2 个 SshKeysPage 测试 + ssh_key_* mock）
+
+---
+
+## 24. SSH 密钥独立管理页 (2026-08-02) ✅
+
+> 目标：将私钥从连接配置中独立出来管理，采用**引用模式**——仅记录已存在私钥文件的元数据（路径+指纹+公钥文本+类型），不复制/加密存储私钥本体。与 `ssh/client.rs::load_private_key` 完全兼容，连接时仍按路径加载。
+
+### 24.1 后端
+
+**文件**：[src-tauri/src/ssh_keys/mod.rs](file:///d:/pyworkplace/ssh-echo/src-tauri/src/ssh_keys/mod.rs)
+
+- `SshKey` 元数据结构：`id / name / keyType / fingerprint / path / publicKey / hasPassphrase / bits / comment / addedAt`
+- `SshKeyInfo`：解析私钥得到的瞬时信息（不持久化）
+- `SshKeyStore`：参考 `KnownHosts` 架构，HashMap + JSON 文件持久化（`data_dir/ssh-echo/ssh_keys.json`）
+- 4 个 Tauri 命令：
+  - `ssh_key_list` — 列出所有已管理的密钥
+  - `ssh_key_import` — 注册私钥文件（仅元数据，passphrase 不落盘）
+  - `ssh_key_test` — 测试私钥能否解析（不持久化）
+  - `ssh_key_delete` — 删除元数据（不删除私钥文件）
+- `expand_path` 函数：解析 `~` 为 home 目录，跨平台兼容
+- `tokio::task::spawn_blocking` 处理同步密钥解析，避免阻塞 Tauri 主线程
+
+### 24.2 前端 Store
+
+**文件**：[src/stores/sshKeyStore.ts](file:///d:/pyworkplace/ssh-echo/src/stores/sshKeyStore.ts)
+
+Zustand store，封装 `list / import / remove / getById / getByPath`，缓存后端密钥列表供连接表单反查。
+
+### 24.3 页面 UI
+
+**文件**：[src/pages/SshKeysPage.tsx](file:///d:/pyworkplace/ssh-echo/src/pages/SshKeysPage.tsx)
+
+三栏布局：
+- 顶部工具栏：返回 + 标题 + 计数 + 搜索 + 导入按钮
+- 主区域：表格列表（名称/类型/指纹/路径/操作），行点击打开详情抽屉
+- 导入对话框：路径选择器（@tauri-apps/plugin-dialog）+ 名称 + passphrase + 测试按钮
+- 详情抽屉：完整元数据展示 + 公钥复制按钮
+
+### 24.4 路由与导航
+
+- [src/App.tsx](file:///d:/pyworkplace/ssh-echo/src/App.tsx)：添加 `<Route path="keys" element={<SshKeysPage />} />`
+- [src/components/Layout/Sidebar.tsx](file:///d:/pyworkplace/ssh-echo/src/components/Layout/Sidebar.tsx)：新增 `{ to: "/keys", icon: KeyRound, label: t("nav.keys") }`
+- [src/lib/tauri.ts](file:///d:/pyworkplace/ssh-echo/src/lib/tauri.ts)：新增 `sshKeyApi`（list/import/test/delete）+ `SshKey` / `SshKeyInfo` 类型
+
+### 24.5 i18n
+
+**文件**：[zh-CN.json](file:///d:/pyworkplace/ssh-echo/src/i18n/locales/zh-CN.json) / [en-US.json](file:///d:/pyworkplace/ssh-echo/src/i18n/locales/en-US.json)
+
+新增翻译键：
+- `nav.keys` — "密钥" / "Keys"
+- `sshKeys.*` — 共 22 个键（title/import/search/empty/name/type/fingerprint/path/publicKey/copyPublicKey/comment/encrypted/addedAt/usePassphrase/passphrasePlaceholder/passphraseHint/test/deleteConfirm 等）
+
+### 24.6 E2E 测试
+
+**文件**：[e2e/functional.spec.ts](file:///d:/pyworkplace/ssh-echo/e2e/functional.spec.ts) + [e2e/mocks/tauri.ts](file:///d:/pyworkplace/ssh-echo/e2e/mocks/tauri.ts)
+
+- Mock 补充 `ssh_key_list / ssh_key_test / ssh_key_import / ssh_key_delete` 4 个命令
+- 新增 2 个测试：
+  - `ssh keys page shows empty state and opens import dialog` — 验证空状态 + 导入对话框打开
+  - `ssh keys page import validates required fields` — 验证表单校验（名称+路径必填）
+
+### 24.7 验证
+
+| 测试 | 结果 |
+|------|------|
+| `pnpm type-check` | ✓ |
+| `pnpm test:unit` | 85 passed |
+| `pnpm test:e2e` | 51 passed（+2 新增） |
+
+### 24.8 关键技术点
+
+1. **引用模式 vs 复制模式**：仅存储私钥文件路径 + 元数据，不复制/加密私钥本体。优势：与现有 `load_private_key` 完全兼容，passphrase 永不落盘，密钥文件更新自动生效；劣势：依赖原文件存在性。
+2. **异步解析避免阻塞**：`decode_secret_key` / `PrivateKey::from_openssh` 是同步阻塞操作，通过 `tokio::task::spawn_blocking` 在独立线程执行，避免阻塞 Tauri 主线程。
+3. **跨平台路径展开**：`expand_path` 函数处理 `~/` 前缀，适配 Windows（`dirs::home_dir`）/ macOS / Linux。
+4. **元数据持久化架构**：参考 `KnownHosts` 的 `SshKeyStore` 模式，HashMap + JSON 文件，add/remove 时立即 save。
+
+---
+
+## 23. 终端主题预设配色方案 (2026-08-02) ✅
+
+> 目标：将终端配色从硬编码的 dark/light 两个主题扩展为 12 个预设主题，支持在设置页切换，且切换时实时生效不重建终端（保留 SSH 会话）。
+
+### 23.1 新增文件
+
+**文件**：[src/lib/terminalThemes.ts](file:///d:/pyworkplace/ssh-echo/src/lib/terminalThemes.ts)
+
+定义 12 个终端配色预设：
+
+| 主题名 | 风格 | 深色 |
+|--------|------|------|
+| `auto` | 跟随应用主题 | - |
+| `vs-dark` | VS Code Dark+ | ✓ |
+| `vs-light` | VS Code Light | ✗ |
+| `solarized-dark` | Solarized Dark | ✓ |
+| `solarized-light` | Solarized Light | ✗ |
+| `dracula` | Dracula | ✓ |
+| `monokai` | Monokai | ✓ |
+| `github-dark` | GitHub Dark | ✓ |
+| `github-light` | GitHub Light | ✗ |
+| `one-dark` | One Dark | ✓ |
+| `tomorrow-night` | Tomorrow Night | ✓ |
+| `xshell` | Xshell 默认（黑底绿字） | ✓ |
+
+核心函数：
+- `resolveTerminalTheme(name, isDark)` — `auto` 模式根据 `isDark` 返回 VS Dark/Light；命名主题直接返回对应配色
+- `getTerminalPreset(name)` — 按名查找预设
+
+### 23.2 状态管理
+
+**文件**：[src/stores/themeStore.ts](file:///d:/pyworkplace/ssh-echo/src/stores/themeStore.ts)
+
+- 新增 `terminalTheme: TerminalThemeName` 状态（默认 `"auto"`）
+- 新增 `setTerminalTheme()` setter
+- 与 `theme`（应用 UI 主题）独立持久化到 `localStorage["ssh-echo-theme"]`
+
+### 23.3 终端组件
+
+**文件**：[src/components/Terminal/Terminal.tsx](file:///d:/pyworkplace/ssh-echo/src/components/Terminal/Terminal.tsx)
+
+- 删除文件末尾硬编码的 `darkTheme` / `lightTheme` 常量
+- 创建终端时通过 `resolveTerminalTheme(termTheme, isDark)` 应用初始配色
+- **关键优化**：将 `theme` / `terminalTheme` 从主创建 effect 的依赖中移除，改用 `themeRef` 读取当前值；新增独立 effect 在主题变化时通过 `term.options.theme = ...` 实时更新配色，**不重建终端、不中断 SSH 会话**
+- 清理了重复的 `onInputWriterChange?.(sessionId, insertInput)` 调用
+
+### 23.4 设置页 UI
+
+**文件**：[src/pages/SettingsPage.tsx](file:///d:/pyworkplace/ssh-echo/src/pages/SettingsPage.tsx)
+
+在终端分区顶部新增「配色主题」选择器：
+- 网格布局（2-3 列自适应），每个主题卡片含：
+  - 背景色预览条（用主题实际 background + foreground 渲染主题名）
+  - 6 色 ANSI 色板（red/green/yellow/blue/magenta/cyan）
+  - 选中标记（✓ 图标 + ring 高亮）
+- 点击即时切换，终端实时生效
+
+### 23.5 i18n
+
+**文件**：[zh-CN.json](file:///d:/pyworkplace/ssh-echo/src/i18n/locales/zh-CN.json) / [en-US.json](file:///d:/pyworkplace/ssh-echo/src/i18n/locales/en-US.json)
+
+新增翻译键：
+- `settings.terminalColorTheme` — 区段标题（"配色主题" / "Color Theme"）
+- `settings.terminalThemeHint` — 提示文字
+- `settings.terminalTheme.*` — 12 个主题名翻译
+
+### 23.6 单元测试
+
+**文件**：[src/__tests__/lib/terminalThemes.test.ts](file:///d:/pyworkplace/ssh-echo/src/__tests__/lib/terminalThemes.test.ts)
+
+9 个测试覆盖：
+- `TERMINAL_THEMES` 完整性（含 auto + 命名主题、每个预设含必要颜色字段）
+- `resolveTerminalTheme` — auto 模式深浅切换、命名主题与 isDark 无关、各主题背景/前景色正确
+- `getTerminalPreset` — 查找已知/未知主题名
+
+### 23.7 验证
+
+| 测试 | 结果 |
+|------|------|
+| `pnpm type-check` | ✓ |
+| `pnpm lint` | 5 个预存警告（非本次引入） |
+| `pnpm test:unit` | 85 passed（+9 新增） |
+| `pnpm test:e2e`（functional） | 10 passed |
+
+### 23.8 关键技术点
+
+1. **实时主题切换不重建终端**：通过 `term.options.theme = newTheme` 更新 xterm.js 配色，避免 dispose + recreate 导致 SSH shell 会话丢失。原实现将 `theme` 放在创建 effect 依赖中，每次主题变化都会重建终端。
+2. **Ref 规避依赖**：创建 effect 通过 `themeRef.current` 读取当前主题值，避免将 `theme`/`terminalTheme` 加入依赖数组触发重建。
+3. **i18n 嵌套对象**：`settings.terminalTheme` 作为对象包含 12 个主题名翻译，区段标题改用 `settings.terminalColorTheme` 避免 JSON 键冲突。
+
+---
+
+## 22. 最新更新（2026-07-26）
 
 - 当前版本：`v1.1.6`（已通过 sync_version.py 管理）。
 - 新增 PostgreSQL 数据库连接支持，补齐功能缺口分析中的高优先级项。
