@@ -8,8 +8,9 @@
 
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
-use tauri::AppHandle;
-use crate::Result;
+use tauri::{AppHandle, State};
+use crate::{Error, Result};
+use crate::ssh::SshState;
 
 pub fn register_commands(_app: &AppHandle) -> Result<()> {
     log::info!("📊 Monitor module commands registered");
@@ -17,6 +18,7 @@ pub fn register_commands(_app: &AppHandle) -> Result<()> {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SystemMetrics {
     pub timestamp: i64,
     pub cpu_percent: f32,
@@ -28,6 +30,79 @@ pub struct SystemMetrics {
     pub network_tx: u64,
     pub load_avg: [f32; 3],
     pub uptime: u64,
+    pub hostname: Option<String>,
+}
+
+/// 一次采集（CPU/MEM/DISK/NET），失败返回具体错误
+#[tauri::command]
+pub async fn monitor_collect_metrics(
+    state: State<'_, SshState>,
+    session_id: String,
+) -> Result<SystemMetrics> {
+    let session = state
+        .sessions
+        .get(&session_id)
+        .await
+        .ok_or_else(|| Error::SessionNotFound(session_id.clone()))?;
+
+    let monitor = RemoteMonitor::new(session_id.clone());
+    let script = monitor.collect_script();
+
+    let result = session.execute(script).await
+        .map_err(|e| Error::Monitor(format!("Execute monitor script: {}", e)))?;
+
+    if result.exit_code != 0 {
+        let err = if !result.stderr.is_empty() {
+            result.stderr.trim().to_string()
+        } else if !result.stdout.is_empty() {
+            result.stdout.trim().to_string()
+        } else {
+            format!("monitor script exit code {}", result.exit_code)
+        };
+        return Err(Error::Monitor(err));
+    }
+
+    let stdout = result.stdout.trim();
+    // python3 可能会打印一些杂项；只取最后一行 JSON
+    let json_line = stdout.lines().last().unwrap_or("").trim();
+    if json_line.is_empty() {
+        return Err(Error::Monitor("monitor script produced no JSON output".into()));
+    }
+
+    // 兼容 parse 结果，并拿到 hostname
+    #[derive(Deserialize)]
+    struct Raw {
+        cpu: f32,
+        mem_total: u64,
+        mem_used: u64,
+        disk_total: u64,
+        disk_used: u64,
+        net_rx: u64,
+        net_tx: u64,
+        load: Vec<f32>,
+        uptime: u64,
+        host: Option<String>,
+    }
+    let raw: Raw = serde_json::from_str(json_line)
+        .map_err(|e| Error::Monitor(format!("Parse metrics JSON: {}", e)))?;
+
+    Ok(SystemMetrics {
+        timestamp: chrono::Utc::now().timestamp(),
+        cpu_percent: raw.cpu,
+        memory_used: raw.mem_used,
+        memory_total: raw.mem_total,
+        disk_used: raw.disk_used,
+        disk_total: raw.disk_total,
+        network_rx: raw.net_rx,
+        network_tx: raw.net_tx,
+        load_avg: [
+            *raw.load.first().unwrap_or(&0.0),
+            *raw.load.get(1).unwrap_or(&0.0),
+            *raw.load.get(2).unwrap_or(&0.0),
+        ],
+        uptime: raw.uptime,
+        hostname: raw.host,
+    })
 }
 
 /// 远程主机监控采集器
@@ -166,6 +241,7 @@ print(json.dumps({
                 *raw.load.get(2).unwrap_or(&0.0),
             ],
             uptime: raw.uptime,
+            hostname: None,
         })
     }
 }
