@@ -34,6 +34,7 @@ tauri-plugin-process = "2.0"
 tauri-plugin-clipboard-manager = "2.0"
 tauri-plugin-window-state = "2.0"
 tauri-plugin-log = "2.0"
+tauri-plugin-updater = { version = "2.0" }
 
 # SSH 核心 - 纯 Rust 零 OpenSSL
 russh = "0.50"

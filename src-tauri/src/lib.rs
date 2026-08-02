@@ -49,6 +49,12 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_window_state::Builder::default().build())
+        .setup(|app| {
+            // updater 插件仅桌面端支持
+            #[cfg(desktop)]
+            app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
+            Ok(())
+        })
         .plugin(
             tauri_plugin_log::Builder::new()
                 .targets([
@@ -67,6 +73,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             ssh::ssh_connect,
             ssh::ssh_disconnect,
+            ssh::ssh_reconnect,
+            ssh::ssh_session_info,
             ssh::ssh_execute,
             ssh::ssh_start_shell,
             ssh::ssh_write_shell,
@@ -98,6 +106,9 @@ pub fn run() {
             sftp::sftp_list_dir,
             sftp::sftp_read_file,
             sftp::sftp_write_file,
+            sftp::sftp_stat,
+            sftp::sftp_read_range,
+            sftp::sftp_write_range,
             sftp::sftp_create_dir,
             sftp::sftp_remove_file,
             sftp::sftp_remove_dir,
@@ -126,6 +137,7 @@ pub fn run() {
             docker::docker_remove_image,
             docker::docker_check_available,
             docker::docker_system_info,
+            monitor::monitor_collect_metrics,
             connection::connection_save,
             connection::connection_load,
             connection::connection_has_store,
@@ -135,6 +147,10 @@ pub fn run() {
             keychain::keychain_get_master_password,
             keychain::keychain_has_master_password,
             keychain::keychain_delete_master_password,
+            ssh_keys::ssh_key_list,
+            ssh_keys::ssh_key_import,
+            ssh_keys::ssh_key_test,
+            ssh_keys::ssh_key_delete,
             config::open_log_dir,
         ])
         // 应用初始化
