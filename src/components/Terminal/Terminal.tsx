@@ -9,6 +9,7 @@ import { useThemeStore } from "@/stores/themeStore";
 import { useCommandStore } from "@/stores/commandStore";
 import { sshApi, extractErrorMessage } from "@/lib/tauri";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { resolveTerminalTheme } from "@/lib/terminalThemes";
 
 interface TerminalProps {
   sessionId: string;
@@ -62,8 +63,12 @@ export function Terminal({
   const historyIndex = useRef<number>(0); // 历史导航当前索引（history.length 表示正在编辑当前行）
   const draftCommand = useRef<string>(""); // 按 ↑ 前用户正在输入的行
   const unlistenRef = useRef<UnlistenFn | null>(null);
-  const { theme } = useThemeStore();
+  const { theme, terminalTheme } = useThemeStore();
   const { searchHistory } = useCommandStore();
+
+  // 用于在创建终端的 effect 中读取当前主题，但不将其加入依赖（避免重建终端）
+  const themeRef = useRef({ theme, terminalTheme });
+  themeRef.current = { theme, terminalTheme };
 
   // 启动 PTY Shell
   const startShell = useCallback(
@@ -100,9 +105,10 @@ export function Terminal({
   useEffect(() => {
     if (!containerRef.current) return;
 
+    const { theme: appTheme, terminalTheme: termTheme } = themeRef.current;
     const isDark =
-      theme === "dark" ||
-      (theme === "auto" &&
+      appTheme === "dark" ||
+      (appTheme === "auto" &&
         window.matchMedia("(prefers-color-scheme: dark)").matches);
 
     const term = new XTerm({
@@ -113,7 +119,7 @@ export function Terminal({
       cursorStyle: "bar",
       scrollback: 10000,
       allowProposedApi: true,
-      theme: isDark ? darkTheme : lightTheme,
+      theme: resolveTerminalTheme(termTheme, isDark),
     });
 
     const fitAddon = new FitAddon();
@@ -343,8 +349,6 @@ export function Terminal({
     // 订阅后端输出（兼容旧模式）
     onInputWriterChange?.(sessionId, insertInput);
 
-    onInputWriterChange?.(sessionId, insertInput);
-
     return () => {
       onInputWriterChange?.(sessionId, null);
       resizeObserver.disconnect();
@@ -356,12 +360,22 @@ export function Terminal({
     };
   }, [
     sessionId,
-    theme,
     onCommand,
     onInputWriterChange,
     searchHistory,
     startShell,
   ]);
+
+  // 主题切换时实时更新配色（不重建终端，保留 SSH 会话）
+  useEffect(() => {
+    const term = termRef.current;
+    if (!term) return;
+    const isDark =
+      theme === "dark" ||
+      (theme === "auto" &&
+        window.matchMedia("(prefers-color-scheme: dark)").matches);
+    term.options.theme = resolveTerminalTheme(terminalTheme, isDark);
+  }, [theme, terminalTheme]);
 
   return (
     <div
@@ -371,52 +385,3 @@ export function Terminal({
     />
   );
 }
-
-// 主题
-const darkTheme = {
-  background: "#1e1e1e",
-  foreground: "#d4d4d4",
-  cursor: "#ffffff",
-  cursorAccent: "#000000",
-  selectionBackground: "rgba(255, 255, 255, 0.3)",
-  black: "#000000",
-  red: "#cd3131",
-  green: "#0dbc79",
-  yellow: "#e5e510",
-  blue: "#2472c8",
-  magenta: "#bc3fbc",
-  cyan: "#11a8cd",
-  white: "#e5e5e5",
-  brightBlack: "#666666",
-  brightRed: "#f14c4c",
-  brightGreen: "#23d18b",
-  brightYellow: "#f5f543",
-  brightBlue: "#3b8eea",
-  brightMagenta: "#d670d6",
-  brightCyan: "#29b8db",
-  brightWhite: "#ffffff",
-} as const;
-
-const lightTheme = {
-  background: "#ffffff",
-  foreground: "#1e1e1e",
-  cursor: "#000000",
-  cursorAccent: "#ffffff",
-  selectionBackground: "rgba(0, 0, 0, 0.2)",
-  black: "#000000",
-  red: "#cd3131",
-  green: "#00bc00",
-  yellow: "#949800",
-  blue: "#0451a5",
-  magenta: "#bc05bc",
-  cyan: "#0598bc",
-  white: "#555555",
-  brightBlack: "#666666",
-  brightRed: "#cd3131",
-  brightGreen: "#14ce14",
-  brightYellow: "#b5ba00",
-  brightBlue: "#0451a5",
-  brightMagenta: "#c05bcd",
-  brightCyan: "#0598bc",
-  brightWhite: "#a5a5a5",
-} as const;
