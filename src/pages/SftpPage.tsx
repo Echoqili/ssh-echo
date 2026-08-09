@@ -450,7 +450,7 @@ export function SftpPage() {
           }
         }
         if (signal.aborted) return;
-        updateTask(taskId, (p) => ({ ...p, status: "done", speed: 0 }));
+        updateTask(taskId, (p) => ({ ...p, transferred: actualTotal > 0 ? actualTotal : p.transferred, status: "done", speed: 0 }));
         toast.success(t("sftp.downloaded", { name: taskId }));
       } catch (err) {
         updateTask(taskId, (p) => ({
@@ -534,6 +534,10 @@ export function SftpPage() {
     event.preventDefault();
     event.stopPropagation();
     setDragOver(false);
+    if (transferring) {
+      toast.warning(t("sftp.transferInProgress"));
+      return;
+    }
     void uploadFiles(event.dataTransfer.files);
   };
 

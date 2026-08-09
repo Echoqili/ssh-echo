@@ -2,6 +2,7 @@
 
 use tauri::{AppHandle, State};
 use russh_sftp::client::SftpSession;
+use russh_sftp::protocol::OpenFlags;
 use serde::{Deserialize, Serialize};
 use crate::{Error, Result};
 use crate::ssh::{
@@ -534,20 +535,10 @@ pub async fn sftp_write_range(
             ("overwrite", 0) => sftp.create(&path).await
                 .map_err(|e| Error::Ssh(format!("SFTP create error: {}", e)))?,
             _ => {
-                // 其余情况：以读写方式打开；文件不存在时创建（sftp API 没有 open_options，
-                // 先尝试 open；如果失败且是"not found"，再用 create）
-                match sftp.open(&path).await {
-                    Ok(f) => f,
-                    Err(e) => {
-                        let msg = format!("{e}").to_lowercase();
-                        if msg.contains("no such file") || msg.contains("not found") || msg.contains("nosuchfile") {
-                            sftp.create(&path).await
-                                .map_err(|e2| Error::Ssh(format!("SFTP create error: {}", e2)))?
-                        } else {
-                            return Err(Error::Ssh(format!("SFTP open error: {}", e)));
-                        }
-                    }
-                }
+                // 续传/追加：以 WRITE | CREATE 打开（不 TRUNCATE），seek 到 offset 后写入
+                sftp.open_with_flags(&path, OpenFlags::WRITE | OpenFlags::CREATE)
+                    .await
+                    .map_err(|e| Error::Ssh(format!("SFTP open_with_flags error: {}", e)))?
             }
         };
 
