@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { check as checkUpdater, Update, type DownloadEvent } from "@tauri-apps/plugin-updater";
 import { getVersion } from "@tauri-apps/api/app";
+import { relaunch } from "@tauri-apps/plugin-process";
 
 type Status = "idle" | "checking" | "available" | "notAvailable" | "downloading" | "ready" | "error";
 
@@ -78,18 +79,26 @@ export function UpdaterPanel() {
   }, [t]);
 
   const downloadAndInstall = useCallback(async () => {
-    const update = updateRef.current;
-    if (!update) {
+    let target = updateRef.current;
+    if (!target) {
       // 如果没有缓存，重新 check 一次
       setStatus("checking");
-      const recheck = await checkUpdater();
-      if (!recheck) {
-        setStatus("notAvailable");
+      try {
+        const recheck = await checkUpdater();
+        if (!recheck) {
+          setStatus("notAvailable");
+          return;
+        }
+        updateRef.current = recheck;
+        target = recheck;
+      } catch (err) {
+        const msg = String(err);
+        setError(msg);
+        setStatus("error");
+        toast.error(t("updater.checkFailed", { error: msg }));
         return;
       }
-      updateRef.current = recheck;
     }
-    const target = updateRef.current!;
 
     setStatus("downloading");
     setProgressText("0 MB");
@@ -220,9 +229,18 @@ export function UpdaterPanel() {
       )}
 
       {status === "ready" && (
-        <div className="flex items-center gap-2 rounded-md border bg-green-50 px-3 py-2 text-xs text-green-700 dark:bg-green-500/10 dark:text-green-400">
-          <CheckCircle2 className="h-3.5 w-3.5" />
-          {t("updater.restartRequired")}
+        <div className="space-y-2 rounded-md border bg-green-50 px-3 py-2 text-xs text-green-700 dark:bg-green-500/10 dark:text-green-400">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="h-3.5 w-3.5" />
+            {t("updater.restartRequired")}
+          </div>
+          <button
+            onClick={() => void relaunch()}
+            className="inline-flex h-8 items-center gap-2 rounded-md bg-green-600 px-3 text-xs text-white hover:bg-green-700 dark:bg-green-500 dark:hover:bg-green-600"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            {t("updater.restartNow")}
+          </button>
         </div>
       )}
 

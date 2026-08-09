@@ -334,6 +334,7 @@
     "resumeTask": "继续",
     "paused": "已暂停",
     "resuming": "继续中...",
+    "transferInProgress": "有传输任务正在进行，请先暂停或等待完成",
     "unsaved": " · 未保存",
     "opening": "正在打开...",
     "feature": {
@@ -738,6 +739,7 @@
     "downloadInstall": "下载并安装",
     "downloading": "下载安装包",
     "restartRequired": "更新已安装，请重启应用以应用新版本",
+    "restartNow": "立即重启",
     "newAvailable": "发现新版本 v{{version}}",
     "latest": "已是最新版本",
     "needSignature": "发行包尚未签名或缺少公钥，请直接从 GitHub Releases 下载最新版本。",

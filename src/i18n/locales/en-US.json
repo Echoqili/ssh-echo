@@ -334,6 +334,7 @@
     "resumeTask": "Resume",
     "paused": "Paused",
     "resuming": "Resuming...",
+    "transferInProgress": "A transfer is in progress. Please pause or wait for it to finish.",
     "unsaved": " · unsaved",
     "opening": "Opening...",
     "feature": {
@@ -739,6 +740,7 @@
     "downloadInstall": "Download & install",
     "downloading": "Downloading installer",
     "restartRequired": "Update installed. Restart the app to apply changes.",
+    "restartNow": "Restart Now",
     "newAvailable": "New version v{{version}} is available",
     "latest": "You're up to date",
     "needSignature": "Release is not signed or a pubkey is missing. Please download the latest version from GitHub Releases directly.",
