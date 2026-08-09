@@ -309,6 +309,7 @@ export function MonitorPage() {
     setCurrent(null);
     setHistory([]);
     setLastError(null);
+    alertCooldown.current = { cpu: false, mem: false };
   }, [sessionId]);
 
   // 启动轮询

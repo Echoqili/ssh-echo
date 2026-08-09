@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link, useLocation } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
   ArrowLeft,
@@ -30,6 +30,7 @@ export function BatchExecPage() {
   const { t } = useTranslation();
   const { sessions } = useSessionStore();
   const location = useLocation();
+  const navigate = useNavigate();
 
   const connectedSessions = useMemo(
     () => sessions.filter((s) => s.status === "connected"),
@@ -51,8 +52,10 @@ export function BatchExecPage() {
         setFromSnippet({ name: state.snippetName });
         toast.message(t("batch.commandFromSnippet", { name: state.snippetName }));
       }
+      // 清理 location.state，避免后退/语言切换时重复触发
+      navigate("/batch", { replace: true, state: null });
     }
-  }, [location.state, t]);
+  }, [location.state, t, navigate]);
 
   const allSelected =
     connectedSessions.length > 0 &&
