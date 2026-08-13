@@ -13,6 +13,7 @@ import { AuditPage } from "@/pages/AuditPage";
 import { SnippetPage } from "@/pages/SnippetPage";
 import { SshKeysPage } from "@/pages/SshKeysPage";
 import { MonitorPage } from "@/pages/MonitorPage";
+import { McpPage } from "@/pages/McpPage";
 import { SettingsPage } from "@/pages/SettingsPage";
 import { GlobalCommandPalette } from "@/components/CommandPalette/GlobalCommandPalette";
 import { ErrorBoundary } from "@/components/ErrorBoundary/ErrorBoundary";
@@ -119,6 +120,7 @@ export default function App() {
           <Route path="snippets" element={<SnippetPage />} />
           <Route path="keys" element={<SshKeysPage />} />
           <Route path="monitor/:sessionId?" element={<MonitorPage />} />
+          <Route path="mcp" element={<McpPage />} />
           <Route path="batch" element={<BatchExecPage />} />
           <Route path="audit" element={<AuditPage />} />
           <Route path="settings" element={<SettingsPage />} />

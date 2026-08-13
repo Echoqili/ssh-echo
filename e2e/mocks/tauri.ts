@@ -48,6 +48,7 @@ export function tauriMockScript() {
         case "connection_has_store": return false;
         case "ssh_list_sessions": return [];
         case "ssh_list_port_forwards": return [];
+        case "ssh_sync_remote_commands": return 0;
         case "ssh_audit_list": return [];
         case "db_list_connections": return [];
         case "db_history_list": return [];
@@ -63,6 +64,8 @@ export function tauriMockScript() {
           return [];
         case "db_describe_table":
           return [];
+        case "db_get_er_schema":
+          return { database: (args && args.database) || "mock_db", tables: [], foreignKeys: [] };
         case "db_execute":
           return { columns: [], rows: [], affectedRows: 0, executionTimeMs: 1, isQuery: true, lastInsertId: null, warning: null };
         case "db_cancel_query":
@@ -94,6 +97,35 @@ export function tauriMockScript() {
           addedAt: Math.floor(Date.now() / 1000)
         };
         case "ssh_key_delete": return true;
+        case "ssh_auto_import": {
+          const r = { source: "mobaxterm", hosts: [{ name: "demo@10.0.0.1", host: "10.0.0.1", port: 22, user: "demo", auth_method: "password", password: null, identity_file: null, identity_passphrase: null, timeout: 30, proxy_jump: null, group: "MobaXterm", tags: ["imported", "mock"] }], errors: [], total_found: 1 };
+          return [r];
+        }
+        case "ssh_import_mobaxterm":
+        case "ssh_import_winscp":
+        case "ssh_import_dbeaver":
+        case "ssh_import_datagrip": {
+          const source = cmd.replace("ssh_import_", "");
+          return { source, hosts: [{ name: "demo@10.0.0.1", host: "10.0.0.1", port: 22, user: "demo", auth_method: "password", password: null, identity_file: null, identity_passphrase: null, timeout: 30, proxy_jump: null, group: source, tags: ["imported", "mock"] }], errors: [], total_found: 1 };
+        }
+        case "mcp_list_tools": return [
+          { name: "ssh_exec", description: "Execute a shell command on a connected SSH session", category: "ssh", inputSchema: { type: "object", properties: { sessionId: { type: "string" }, command: { type: "string" } }, required: ["sessionId", "command"] } },
+          { name: "ssh_list_sessions", description: "List active SSH sessions", category: "ssh", inputSchema: { type: "object", properties: {}, required: [] } },
+          { name: "sftp_list_dir", description: "List a remote directory", category: "sftp", inputSchema: { type: "object", properties: { sessionId: { type: "string" }, path: { type: "string" } }, required: ["sessionId", "path"] } },
+          { name: "system_metrics", description: "Collect host metrics", category: "monitor", inputSchema: { type: "object", properties: { sessionId: { type: "string" } }, required: ["sessionId"] } },
+        ];
+        case "mcp_server_status": return { running: false, pid: null, command: null, lastError: null, startedAt: null };
+        case "mcp_start_server": return { running: true, pid: 4242, command: (args && args.config && args.config.command) || "mock-mcp", lastError: null, startedAt: Math.floor(Date.now() / 1000) };
+        case "mcp_stop_server": return { running: false, pid: null, command: null, lastError: null, startedAt: null };
+        case "mcp_call_tool": {
+          const name = args && args.name;
+          const params = (args && args.params) || {};
+          if (name === "ssh_list_sessions") return { content: ["sess-1", "sess-2"], isError: false };
+          if (name === "ssh_exec") return { content: { stdout: "hello", stderr: "", exitCode: 0, durationMs: 5 }, isError: false };
+          if (name === "sftp_list_dir") return { content: [{ name: "file.txt", path: params.path + "/file.txt", size: 10, isDir: false, modified: 0, permissions: "644" }], isError: false };
+          if (name === "system_metrics") return { content: { cpuPercent: 12, memoryUsed: 1, memoryTotal: 4 }, isError: false };
+          return { content: null, isError: true };
+        }
         case "config_get": return {
           theme: "auto",
           language: "zh-CN",

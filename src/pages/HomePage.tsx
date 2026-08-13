@@ -220,6 +220,9 @@ export function HomePage() {
       };
       addSession(session);
 
+      // 连接建立后异步同步远端 shell 命令到自动补全引擎（best-effort，不阻塞连接流程）
+      void sshApi.syncRemoteCommands(sessionId).catch(() => {});
+
       if (saveConnection && storeMasterPassword) {
         const saved: SavedConnection = {
           id: uuid(),
@@ -296,6 +299,8 @@ export function HomePage() {
         lastActiveAt: Date.now(),
       };
       addSession(session);
+      // 连接建立后异步同步远端 shell 命令到自动补全引擎（best-effort，不阻塞连接流程）
+      void sshApi.syncRemoteCommands(sessionId).catch(() => {});
       toast.success(t("home.connectedTo", { host: conn.host }));
       navigate(`/terminal/${sessionId}`);
     } catch (err) {

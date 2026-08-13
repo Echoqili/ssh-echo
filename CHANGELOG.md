@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **ER 视图** — 数据库页新增「数据 / ER」分段切换，仅 SQL 库（MySQL/PostgreSQL/Oscar/SQLite/Oracle）可用。后端 `db_get_er_schema` 单命令一次返回整库表结构（列名/类型/主键）与外键关系；前端纯自绘 SVG 画布（节点拖拽、滚轮以光标为锚点缩放、空白平移、FK 贝塞尔连线、适配/重置工具栏），不引入第三方图布局库。Oracle 与 NoSQL（Redis/MongoDB/InfluxDB）返回明确错误（非关系模型）。
+
 ## [1.0.0] - 2026-07-04
 
 ### Added

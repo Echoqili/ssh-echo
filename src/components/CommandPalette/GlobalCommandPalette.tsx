@@ -8,12 +8,14 @@ import {
   Database,
   Container,
   Network,
+  Activity,
   ShieldCheck,
   Settings,
   Plus,
   Server,
   History,
   Hash,
+  Bot,
 } from "lucide-react";
 import { useCommandStore } from "@/stores/commandStore";
 import { useSessionStore } from "@/stores/sessionStore";
@@ -77,6 +79,8 @@ export function GlobalCommandPalette() {
       { id: "nav:database", kind: "nav", label: t("nav.database"), sub: "/database", icon: <Database className="h-4 w-4" />, action: () => navigate("/database") },
       { id: "nav:docker", kind: "nav", label: t("nav.docker"), sub: "/docker", icon: <Container className="h-4 w-4" />, action: () => navigate("/docker") },
       { id: "nav:forward", kind: "nav", label: t("nav.forward"), sub: "/forward", icon: <Network className="h-4 w-4" />, action: () => navigate("/forward") },
+      { id: "nav:monitor", kind: "nav", label: t("nav.monitor"), sub: "/monitor", icon: <Activity className="h-4 w-4" />, action: () => navigate("/monitor") },
+      { id: "nav:mcp", kind: "nav", label: t("nav.mcp"), sub: "/mcp", icon: <Bot className="h-4 w-4" />, action: () => navigate("/mcp") },
       { id: "nav:audit", kind: "nav", label: t("nav.audit"), sub: "/audit", icon: <ShieldCheck className="h-4 w-4" />, action: () => navigate("/audit") },
       { id: "nav:settings", kind: "nav", label: t("nav.settings"), sub: "/settings", icon: <Settings className="h-4 w-4" />, action: () => navigate("/settings") },
       { id: "nav:new", kind: "action", label: t("commandPalette.newConnection"), icon: <Plus className="h-4 w-4" />, action: () => navigate("/") },

@@ -23,14 +23,16 @@ test.describe("Gap analysis — documented incomplete features", () => {
     await expect(page.getByText(/断点续传|Resume transfer/i)).toBeVisible();
   });
 
-  test("命令面板不包含 MCP 入口（监控已通过侧边栏直达）", async ({ page }) => {
+  test("命令面板包含 MCP 入口（点击进入 /mcp）", async ({ page }) => {
     await page.goto("/");
     await expect(page.getByRole("heading", { name: "SSH ECHO" })).toBeVisible();
     const isMac = await page.evaluate(() => navigator.platform.toLowerCase().includes("mac"));
     await page.keyboard.press(isMac ? "Meta+K" : "Control+K");
     const dialog = page.getByRole("dialog");
     await expect(dialog).toBeVisible();
-    await expect(dialog.getByText(/MCP/i)).not.toBeVisible();
+    await expect(dialog.getByText(/MCP/i).first()).toBeVisible();
+    await dialog.getByText(/MCP/i).first().click();
+    await expect(page).toHaveURL(/\/mcp/);
   });
 
   test("侧边栏导航存在监控页入口并可进入", async ({ page }) => {
@@ -62,17 +64,18 @@ test.describe("Gap analysis — documented incomplete features", () => {
     // 所有数据库类型均已实现，均可选择
     const typeSelect = page.locator("select").first();
     await expect(typeSelect).toHaveValue("mysql");
-    for (const dbType of ["postgresql", "oscar", "redis", "mongodb", "influxdb", "oracle"]) {
+    for (const dbType of ["postgresql", "oscar", "redis", "mongodb", "influxdb", "oracle", "sqlite"]) {
       await expect(typeSelect.locator(`option[value='${dbType}']`)).toBeEnabled();
     }
   });
 
-  test("首页展示 MCP 特性介绍但没有独立 MCP 功能页", async ({ page }) => {
+  test("存在独立的 MCP 功能页并可进入", async ({ page }) => {
     await page.goto("/");
     await expect(page.getByText(/MCP 原生/i)).toBeVisible();
-    // 没有 /mcp 路由，访问应回退到首页
+    // /mcp 路由现在是一个独立功能页
     await page.goto("/mcp");
-    await expect(page).toHaveURL(/\/$/);
+    await expect(page).toHaveURL(/\/mcp/);
+    await expect(page.getByRole("heading", { name: "MCP", exact: true })).toBeVisible();
   });
 
   test("Monitor 页无会话时展示空状态，提供服务器选择下拉与去连接按钮", async ({ page }) => {

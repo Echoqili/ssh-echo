@@ -15,17 +15,17 @@ test.describe("Database — 多数据库支持", () => {
     await expect(page.getByText(/暂无连接|no connections/i)).toBeVisible();
   });
 
-  test("新建连接对话框包含所有 7 种数据库类型", async ({ page }) => {
+  test("新建连接对话框包含所有 8 种数据库类型（含 SQLite）", async ({ page }) => {
     await page.goto("/database");
     await page.getByRole("button", { name: /new|新建/i }).first().click();
     await expect(page.getByText(/新建数据库连接/i)).toBeVisible();
 
     const typeSelect = page.locator("select").first();
     const options = typeSelect.locator("option");
-    await expect(options).toHaveCount(7);
+    await expect(options).toHaveCount(8);
 
     const expectedTypes = [
-      "mysql", "postgresql", "oscar", "redis", "mongodb", "influxdb", "oracle",
+      "mysql", "postgresql", "oscar", "redis", "mongodb", "influxdb", "oracle", "sqlite",
     ];
     for (const dbType of expectedTypes) {
       await expect(typeSelect.locator(`option[value="${dbType}"]`)).toBeEnabled();
@@ -40,7 +40,7 @@ test.describe("Database — 多数据库支持", () => {
     const typeSelect = page.locator("select").first();
 
     // 依次切换到每种数据库类型，验证表单仍然可用
-    for (const dbType of ["postgresql", "redis", "mongodb", "influxdb", "oracle", "oscar", "mysql"]) {
+    for (const dbType of ["postgresql", "redis", "mongodb", "influxdb", "oracle", "oscar", "sqlite", "mysql"]) {
       await typeSelect.selectOption(dbType);
       await expect(typeSelect).toHaveValue(dbType);
       // host 和 username 输入框始终可见
@@ -145,5 +145,36 @@ test.describe("Database — 多数据库支持", () => {
     await typeSelect.selectOption("influxdb");
     await expect(typeSelect).toHaveValue("influxdb");
     await expect(page.getByPlaceholder(/192\.168\.1\.10|127\.0\.0\.1/i)).toBeVisible();
+  });
+
+  test("选择 SQLite 类型后表单正常显示（含 database 路径字段）", async ({ page }) => {
+    await page.goto("/database");
+    await page.getByRole("button", { name: /new|新建/i }).first().click();
+    await expect(page.getByText(/新建数据库连接/i)).toBeVisible();
+
+    const typeSelect = page.locator("select").first();
+    await typeSelect.selectOption("sqlite");
+    await expect(typeSelect).toHaveValue("sqlite");
+    // host / username / database 字段均可见（username 以 label 文本断言，避免 getByLabel 关联缺失）
+    await expect(page.getByPlaceholder(/192\.168\.1\.10|127\.0\.0\.1/i)).toBeVisible();
+    await expect(page.getByText(/用户名|username/i)).toBeVisible();
+    // SQLite 的 database 字段即文件路径（或 :memory:）
+    await expect(page.getByPlaceholder(/留空则连接后选择/i)).toBeVisible();
+  });
+
+  test("SQLite 填写 database 路径后测试连接成功", async ({ page }) => {
+    await page.goto("/database");
+    await page.getByRole("button", { name: /new|新建/i }).first().click();
+    await expect(page.getByText(/新建数据库连接/i)).toBeVisible();
+
+    const typeSelect = page.locator("select").first();
+    await typeSelect.selectOption("sqlite");
+    await expect(typeSelect).toHaveValue("sqlite");
+
+    // SQLite 以文件路径（或 :memory:）标识，填写 database 字段
+    await page.getByPlaceholder(/留空则连接后选择/i).fill(":memory:");
+    // 测试连接（mock 返回 42ms）
+    await page.getByRole("button", { name: "测试连接", exact: true }).click();
+    await expect(page.getByRole("main").getByText(/42\s*ms|成功/i)).toBeVisible({ timeout: 5000 });
   });
 });

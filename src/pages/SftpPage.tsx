@@ -162,6 +162,9 @@ export function SftpPage() {
         );
       }
     },
+    // runDownload/runUpload 在本组件靠后声明（见 ~310/~367 行），加入依赖数组会触发 TS "used before declaration"；
+    // 二者均为稳定 useCallback，闭包体内已正确引用，故显式关闭该 exhaustive-deps 校验。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [path, tasks, updateTask],
   );
 
@@ -192,7 +195,7 @@ export function SftpPage() {
         setLoading(false);
       }
     },
-    [sessionId],
+    [sessionId, t],
   );
 
   useEffect(() => {
@@ -640,7 +643,7 @@ export function SftpPage() {
     } finally {
       setEditorSaving(false);
     }
-  }, [editorContent, editorEntry, loadDir, path, sessionId]);
+  }, [editorContent, editorEntry, loadDir, path, sessionId, t]);
 
   useEffect(() => {
     if (!editorEntry) return;

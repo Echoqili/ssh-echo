@@ -660,15 +660,35 @@ pub async fn ssh_recording_is_active(
     Ok(state.recordings.is_active(&session_id).await)
 }
 
-/// 同步远程 shell 命令（连接建立后调用一次）
+/// 同步远程 shell 命令（连接建立后调用一次）。
+///
+/// 通过 `compgen -c`（bash 内建命令）获取远端可用命令名，去重限长后写入自动补全引擎。
+/// 返回本次成功同步的命令数量；远端为非 bash shell 或执行失败时返回 0（保持既有命令表不变）。
 #[tauri::command]
 pub async fn ssh_sync_remote_commands(
     state: State<'_, SshState>,
     session_id: String,
-) -> Result<()> {
-    // TODO: 在 session 中执行 `compgen -c` 并将结果同步到 autocomplete
-    let _ = (&state, &session_id);
-    Ok(())
+) -> Result<usize> {
+    let session = state
+        .sessions
+        .get(&session_id)
+        .await
+        .ok_or_else(|| Error::SessionNotFound(session_id.clone()))?;
+
+    // compgen 是 bash 内建命令：优先用 bash 执行，失败则降级（如远端为非 bash shell）
+    let cmd = "bash -c 'compgen -c' 2>/dev/null || compgen -c 2>/dev/null || true";
+    let result = session.execute(cmd).await?;
+
+    if result.exit_code != 0 || result.stdout.trim().is_empty() {
+        // 远端不支持 compgen，保持既有命令表不变
+        return Ok(0);
+    }
+
+    let cmds = autocomplete::AutocompleteEngine::parse_compgen_output(&result.stdout, 2000);
+    let count = cmds.len();
+    let mut engine = state.autocomplete.write().await;
+    engine.set_remote_commands(cmds);
+    Ok(count)
 }
 
 /// 列出所有已知主机
@@ -701,6 +721,18 @@ pub async fn ssh_import_dbeaver() -> Result<Option<crate::import::ImportResult>>
 #[tauri::command]
 pub async fn ssh_import_datagrip() -> Result<Option<crate::import::ImportResult>> {
     Ok(crate::import::try_import_datagrip())
+}
+
+/// 导入 MobaXterm 连接
+#[tauri::command]
+pub async fn ssh_import_mobaxterm() -> Result<Option<crate::import::ImportResult>> {
+    Ok(crate::import::try_import_mobaxterm())
+}
+
+/// 导入 WinSCP 连接
+#[tauri::command]
+pub async fn ssh_import_winscp() -> Result<Option<crate::import::ImportResult>> {
+    Ok(crate::import::try_import_winscp())
 }
 
 /// 列出当前端口转发规则

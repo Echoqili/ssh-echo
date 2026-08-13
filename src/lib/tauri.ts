@@ -118,6 +118,9 @@ export const sshApi = {
   /** 获取命令补全建议 */
   autocomplete: (query: string, limit = 20) =>
     invokeToast<Suggestion[]>("ssh_autocomplete", { query, limit }),
+  /** 同步远端 shell 命令到自动补全引擎（连接建立后调用） */
+  syncRemoteCommands: (sessionId: string) =>
+    invokeToast<number>("ssh_sync_remote_commands", { sessionId }),
   /** 记录命令到历史 */
   recordCommand: (command: string, sessionId?: string) =>
     invokeToast<void>("ssh_record_command", { command, sessionId }),
@@ -165,6 +168,10 @@ export const sshApi = {
   importDbeaver: () => invokeToast<ImportResult | null>("ssh_import_dbeaver"),
   /** 导入 DataGrip */
   importDatagrip: () => invokeToast<ImportResult | null>("ssh_import_datagrip"),
+  /** 导入 MobaXterm */
+  importMobaxterm: () => invokeToast<ImportResult | null>("ssh_import_mobaxterm"),
+  /** 导入 WinSCP */
+  importWinscp: () => invokeToast<ImportResult | null>("ssh_import_winscp"),
   /** 列出端口转发规则 */
   listPortForwards: () => invokeToast<ForwardRule[]>("ssh_list_port_forwards"),
   /** 创建本地端口转发 */
@@ -240,6 +247,9 @@ export const dbApi = {
   /** 描述表结构 */
   describeTable: (connId: string, database: string, table: string) =>
     invokeToast<ColumnInfo[]>("db_describe_table", { connId, database, table }),
+  /** 获取整库 ER schema（表结构 + 外键），仅 SQL 库支持 */
+  getErSchema: (connId: string, database: string) =>
+    invokeSilent<ErSchema>("db_get_er_schema", { connId, database }),
   /** 执行 SQL（自动判断查询/非查询） */
   execute: (connId: string, sql: string, queryId?: string) =>
     invokeToast<QueryResult>("db_execute", { connId, sql, queryId }),
@@ -357,6 +367,56 @@ export const monitorApi = {
   /** 采集一次服务器指标（CPU / MEM / DISK / NET） */
   collectMetrics: (sessionId: string) =>
     invokeSilent<SystemMetrics>("monitor_collect_metrics", { sessionId }),
+};
+
+// ============= MCP =============
+
+/** 一个暴露给 AI 助手调用的 MCP 工具描述 */
+export interface McpTool {
+  name: string;
+  description: string;
+  category: string;
+  /** JSON Schema 描述的入参结构 */
+  inputSchema: Record<string, unknown>;
+}
+
+/** 外部 MCP 服务器配置 */
+export interface McpServerConfig {
+  command: string;
+  args?: string[];
+  enabled?: boolean;
+}
+
+/** 外部 MCP 服务器运行状态 */
+export interface McpServerStatus {
+  running: boolean;
+  pid?: number;
+  command?: string;
+  lastError?: string;
+  startedAt?: number;
+}
+
+/** 一次工具调用的返回结果 */
+export interface McpCallResult {
+  /** 结构化返回内容 */
+  content: unknown;
+  /** 工具是否以"业务错误"结束（如命令非零退出） */
+  isError: boolean;
+}
+
+export const mcpApi = {
+  /** 列出内置 MCP 工具目录 */
+  listTools: () => invokeSilent<McpTool[]>("mcp_list_tools"),
+  /** 调用一个内置 MCP 工具（分发到已连接 SSH 会话） */
+  callTool: (name: string, params?: Record<string, unknown>) =>
+    invokeSilent<McpCallResult>("mcp_call_tool", { name, params }),
+  /** 查询外部 MCP 服务器状态 */
+  serverStatus: () => invokeSilent<McpServerStatus>("mcp_server_status"),
+  /** 启动外部 MCP 服务器 */
+  startServer: (config: McpServerConfig) =>
+    invokeToast<McpServerStatus>("mcp_start_server", { config }),
+  /** 停止外部 MCP 服务器（幂等） */
+  stopServer: () => invokeToast<McpServerStatus>("mcp_stop_server"),
 };
 
 // ============= Config =============
@@ -563,6 +623,34 @@ export type DbType =
   | "redis"
   | "influxdb"
   | "oracle";
+
+/** ER 图：单表列 */
+export interface ErColumn {
+  name: string;
+  dataType: string;
+  isPrimaryKey: boolean;
+}
+
+/** ER 图：单表 */
+export interface ErTable {
+  name: string;
+  columns: ErColumn[];
+}
+
+/** ER 图：外键关系（from → to） */
+export interface ErForeignKey {
+  fromTable: string;
+  fromColumn: string;
+  toTable: string;
+  toColumn: string;
+}
+
+/** ER 图：整库 schema（仅 SQL 库可获取） */
+export interface ErSchema {
+  database: string;
+  tables: ErTable[];
+  foreignKeys: ErForeignKey[];
+}
 
 /** SSH 隧道配置（用于通过跳板机连接内网 DB） */
 export interface SshTunnelConfig {

@@ -23,6 +23,7 @@ import {
   Play,
   Plus,
   RefreshCw,
+  Search,
   Table,
   Trash2,
   X,
@@ -44,6 +45,7 @@ import {
 import { cn, formatDuration } from "@/lib/utils";
 import { useSavedQueryStore } from "@/stores/savedQueryStore";
 import { Skeleton } from "@/components/Skeleton/Skeleton";
+import { ErView } from "@/components/Database/ErView";
 
 /**
  * 数据库管理页面
@@ -71,6 +73,11 @@ export function DatabasePage() {
   const [expandedDbs, setExpandedDbs] = useState<Set<string>>(new Set());
   const [expandedTables, setExpandedTables] = useState<Set<string>>(new Set());
   const [treeLoading, setTreeLoading] = useState(false);
+
+  // 右侧视图：数据（SQL 编辑器 + 结果）/ ER 图
+  const [rightView, setRightView] = useState<"data" | "er">("data");
+  // ER 图当前选中的数据库（点击左侧树中的库节点即选中）
+  const [activeDb, setActiveDb] = useState<string | null>(null);
 
   // SQL 编辑器
   const [sql, setSql] = useState(
@@ -195,6 +202,8 @@ export function DatabasePage() {
   }, [savedQueries, activeId]);
 
   const activeConn = activeId ? connections[activeId] : null;
+  // ER 视图仅 SQL 库可用；NoSQL 禁用 ER 标签
+  const erSupported = activeConn ? isErSupported(activeConn.config.dbType) : false;
 
   /** 判断错误是否意味着连接已断开 */
   const isConnectionLost = useCallback((e: unknown): boolean => {
@@ -225,7 +234,7 @@ export function DatabasePage() {
     setTables({});
     setColumns({});
     toast.error(t("database.connectionLost", { operation }));
-  }, []);
+  }, [t]);
 
   /** 刷新数据库列表 */
   const refreshDatabases = useCallback(
@@ -246,7 +255,7 @@ export function DatabasePage() {
         setTreeLoading(false);
       }
     },
-    [handleConnectionLost, isConnectionLost],
+    [handleConnectionLost, isConnectionLost, t],
   );
 
   useEffect(() => {
@@ -288,6 +297,7 @@ export function DatabasePage() {
     } else {
       next.add(db);
       setExpandedDbs(next);
+      setActiveDb(db);
       if (!tables[db] && activeId) {
         try {
           const list = await dbApi.listTables(activeId, db);
@@ -655,10 +665,53 @@ export function DatabasePage() {
           )}
         </div>
 
-        {/* Right: Editor + Result */}
+        {/* Right: Editor + Result / ER */}
         <div className="flex flex-1 flex-col overflow-hidden">
-          {/* Editor */}
-          <div className="flex h-1/2 min-h-[180px] flex-col border-b">
+          {/* 视图切换：数据 / ER */}
+          <div className="flex h-8 shrink-0 items-center gap-2 border-b bg-card/30 px-3">
+            <div className="flex rounded-md border p-0.5">
+              <button
+                onClick={() => setRightView("data")}
+                className={cn(
+                  "rounded px-2.5 py-0.5 text-xs",
+                  rightView === "data"
+                    ? "bg-primary text-primary-foreground"
+                    : "text-muted-foreground hover:bg-accent",
+                )}
+              >
+                {t("database.dataView")}
+              </button>
+              <button
+                onClick={() => {
+                  if (!activeDb && databases.length > 0) setActiveDb(databases[0]);
+                  setRightView("er");
+                }}
+                disabled={!erSupported}
+                title={
+                  !erSupported && activeConn
+                    ? t("database.erNotSupportedForType", {
+                        type: editorDbTypeLabel(activeConn.config.dbType),
+                      })
+                    : undefined
+                }
+                className={cn(
+                  "rounded px-2.5 py-0.5 text-xs",
+                  rightView === "er"
+                    ? "bg-primary text-primary-foreground"
+                    : "text-muted-foreground hover:bg-accent",
+                  !erSupported && "cursor-not-allowed opacity-40",
+                )}
+              >
+                {t("database.erView")}
+              </button>
+            </div>
+          </div>
+          {rightView === "er" ? (
+            <ErView connId={activeId} database={activeDb} />
+          ) : (
+            <>
+              {/* Editor */}
+              <div className="flex h-1/2 min-h-[180px] flex-col border-b">
             <div className="flex h-8 shrink-0 items-center gap-2 border-b bg-card/30 px-3">
               <span className="text-xs font-medium">{t("database.sqlEditor")}</span>
               {activeConn && (
@@ -693,9 +746,19 @@ export function DatabasePage() {
               {running && (
                 <button
                   onClick={() => void handleCancelQuery()}
-                  disabled={!activeQueryId || cancellingQuery}
+                  disabled={
+                    !activeQueryId ||
+                    cancellingQuery ||
+                    (activeConn ? !isCancelSupported(activeConn.config.dbType) : false)
+                  }
                   className="flex h-6 items-center gap-1 rounded border border-destructive/40 bg-background px-2 text-xs text-destructive hover:bg-destructive/10 disabled:opacity-40"
-                  title={t("database.cancelQuery")}
+                  title={
+                    activeConn && !isCancelSupported(activeConn.config.dbType)
+                      ? t("database.cancelUnsupported", {
+                          type: editorDbTypeLabel(activeConn.config.dbType),
+                        })
+                      : t("database.cancelQuery")
+                  }
                 >
                   {cancellingQuery ? (
                     <Loader2 className="h-3 w-3 animate-spin" />
@@ -798,10 +861,13 @@ export function DatabasePage() {
               )}
             </div>
           </div>
+          </>
+          )}
+
         </div>
 
-        {/* History Panel (right side, conditional) */}
-        {showHistory && (
+        {/* History Panel (right side, conditional) — 仅数据视图 */}
+        {rightView === "data" && showHistory && (
           <HistoryPanel
             entries={history}
             loading={isHistoryLoading}
@@ -817,8 +883,8 @@ export function DatabasePage() {
           />
         )}
 
-        {/* Saved Queries Panel (right side, conditional) */}
-        {showSaved && (
+        {/* Saved Queries Panel (right side, conditional) — 仅数据视图 */}
+        {rightView === "data" && showSaved && (
           <SavedPanel
             queries={visibleSaved}
             onPick={(q) => loadSavedQuery(q.id)}
@@ -933,8 +999,13 @@ function ConnectionDialog({
 
   /** 测试连接（不写入管理器） */
   const handleTest = async () => {
-    if (!form.host || !form.username) {
+    const isSqlite = form.dbType === "sqlite";
+    if (!isSqlite && (!form.host || !form.username)) {
       toast.error(t("database.fillHostAndUser"));
+      return;
+    }
+    if (isSqlite && !form.database) {
+      toast.error(t("database.fillDatabase"));
       return;
     }
     setTesting(true);
@@ -953,8 +1024,13 @@ function ConnectionDialog({
   };
 
   const handleConnect = async () => {
-    if (!form.host || !form.username) {
+    const isSqlite = form.dbType === "sqlite";
+    if (!isSqlite && (!form.host || !form.username)) {
       toast.error(t("database.fillHostAndUser"));
+      return;
+    }
+    if (isSqlite && !form.database) {
+      toast.error(t("database.fillDatabase"));
       return;
     }
     setConnecting(true);
@@ -1016,6 +1092,7 @@ function ConnectionDialog({
                 <option value="mongodb">MongoDB</option>
                 <option value="influxdb">InfluxDB</option>
                 <option value="oracle">Oracle</option>
+                <option value="sqlite">SQLite</option>
               </select>
             </div>
           </div>
@@ -1315,6 +1392,7 @@ function formatRelativeTime(
 
 function ResultTable({ result }: { result: QueryResult }) {
   const { t } = useTranslation();
+  const [filter, setFilter] = useState("");
   const formatCell = useMemo(
     () => (v: string | number | boolean | null) => {
       if (v === null)
@@ -1325,6 +1403,15 @@ function ResultTable({ result }: { result: QueryResult }) {
     [],
   );
 
+  const filtered = useMemo(() => {
+    const q = filter.trim().toLowerCase();
+    const indexed = result.rows.map((row, i) => ({ row, i }));
+    if (!q) return indexed;
+    return indexed.filter(({ row }) =>
+      row.some((cell) => String(cell ?? "").toLowerCase().includes(q)),
+    );
+  }, [result.rows, filter]);
+
   if (result.rows.length === 0) {
     return (
       <div className="flex h-full items-center justify-center p-3 text-xs text-muted-foreground">
@@ -1334,39 +1421,67 @@ function ResultTable({ result }: { result: QueryResult }) {
   }
 
   return (
-    <table className="w-full text-xs">
-      <thead className="sticky top-0 z-10 bg-card">
-        <tr className="border-b text-left text-[11px] font-medium text-muted-foreground">
-          <th className="w-12 px-2 py-1.5 text-right">#</th>
-          {result.columns.map((c) => (
-            <th key={c} className="px-2 py-1.5">
-              {c}
-            </th>
-          ))}
-        </tr>
-      </thead>
-      <tbody>
-        {result.rows.map((row, i) => (
-          <tr
-            key={i}
-            className="border-b border-border/50 transition-colors hover:bg-accent/30"
-          >
-            <td className="w-12 px-2 py-1 text-right text-[10px] text-muted-foreground">
-              {i + 1}
-            </td>
-            {row.map((cell, j) => (
-              <td
-                key={j}
-                className="whitespace-nowrap px-2 py-1 font-mono"
-                title={cell === null ? "NULL" : String(cell)}
+    <div className="flex h-full flex-col">
+      <div className="flex h-8 shrink-0 items-center gap-2 border-b bg-card/30 px-3">
+        <Search className="h-3 w-3 shrink-0 text-muted-foreground" />
+        <input
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+          placeholder={t("database.filterResults")}
+          className="h-6 flex-1 bg-transparent text-xs outline-none placeholder:text-muted-foreground"
+        />
+        {filter.trim() && (
+          <>
+            <span className="shrink-0 text-[10px] text-muted-foreground">
+              {filtered.length}/{result.rows.length}
+            </span>
+            <button
+              type="button"
+              onClick={() => setFilter("")}
+              title={t("database.clearFilter")}
+              className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </>
+        )}
+      </div>
+      <div className="flex-1 overflow-auto">
+        <table className="w-full text-xs">
+          <thead className="sticky top-0 z-10 bg-card">
+            <tr className="border-b text-left text-[11px] font-medium text-muted-foreground">
+              <th className="w-12 px-2 py-1.5 text-right">#</th>
+              {result.columns.map((c) => (
+                <th key={c} className="px-2 py-1.5">
+                  {c}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {filtered.map(({ row, i }) => (
+              <tr
+                key={i}
+                className="border-b border-border/50 transition-colors hover:bg-accent/30"
               >
-                {formatCell(cell)}
-              </td>
+                <td className="w-12 px-2 py-1 text-right text-[10px] text-muted-foreground">
+                  {i + 1}
+                </td>
+                {row.map((cell, j) => (
+                  <td
+                    key={j}
+                    className="whitespace-nowrap px-2 py-1 font-mono"
+                    title={cell === null ? "NULL" : String(cell)}
+                  >
+                    {formatCell(cell)}
+                  </td>
+                ))}
+              </tr>
             ))}
-          </tr>
-        ))}
-      </tbody>
-    </table>
+          </tbody>
+        </table>
+      </div>
+    </div>
   );
 }
 
@@ -1470,4 +1585,20 @@ function editorDbTypeLabel(dbType: DbType): string {
     case "influxdb":
       return "InfluxQL";
   }
+}
+
+/** 查询取消仅 MySQL / PostgreSQL / Oscar 后端支持；其余为有意边界 */
+function isCancelSupported(dbType: DbType): boolean {
+  return dbType === "mysql" || dbType === "postgresql" || dbType === "oscar";
+}
+
+/** ER 视图仅 SQL 库支持（Oracle 后端暂未实现，调用会返回明确错误） */
+function isErSupported(dbType: DbType): boolean {
+  return (
+    dbType === "mysql" ||
+    dbType === "postgresql" ||
+    dbType === "oscar" ||
+    dbType === "sqlite" ||
+    dbType === "oracle"
+  );
 }

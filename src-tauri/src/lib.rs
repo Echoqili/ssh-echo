@@ -3,8 +3,7 @@
 //! 模块化架构：
 //! - `ssh`     : 基于 russh 的 SSH 客户端
 //! - `sftp`    : 文件传输
-//! - `db`      : 数据库连接（MySQL/PG/Redis/MongoDB）
-//! - `tunnel`  : SSH 隧道
+//! - `db`      : 数据库连接（MySQL/PostgreSQL/SQLite/Redis/MongoDB/InfluxDB/Oracle/Oscar）
 //! - `docker`  : 容器管理
 //! - `monitor` : 服务器监控
 //! - `mcp`     : MCP 服务暴露
@@ -17,7 +16,6 @@
 pub mod ssh;
 pub mod sftp;
 pub mod db;
-pub mod tunnel;
 pub mod docker;
 pub mod monitor;
 pub mod mcp;
@@ -95,9 +93,12 @@ pub fn run() {
             ssh::ssh_recording_is_active,
             ssh::ssh_list_known_hosts,
             ssh::ssh_remove_known_host,
+            ssh::ssh_sync_remote_commands,
             ssh::ssh_auto_import,
             ssh::ssh_import_dbeaver,
             ssh::ssh_import_datagrip,
+            ssh::ssh_import_mobaxterm,
+            ssh::ssh_import_winscp,
             ssh::ssh_list_port_forwards,
             ssh::ssh_add_local_forward,
             ssh::ssh_add_dynamic_forward,
@@ -120,6 +121,7 @@ pub fn run() {
             db::db_list_databases,
             db::db_list_tables,
             db::db_describe_table,
+            db::er::db_get_er_schema,
             db::db_execute,
             db::db_cancel_query,
             db::db_list_connections,
@@ -138,6 +140,11 @@ pub fn run() {
             docker::docker_check_available,
             docker::docker_system_info,
             monitor::monitor_collect_metrics,
+            mcp::mcp_list_tools,
+            mcp::mcp_call_tool,
+            mcp::mcp_server_status,
+            mcp::mcp_start_server,
+            mcp::mcp_stop_server,
             connection::connection_save,
             connection::connection_load,
             connection::connection_has_store,
@@ -176,6 +183,7 @@ pub fn run() {
             db::register_commands(&app_handle)?;
             docker::register_commands(&app_handle)?;
             monitor::register_commands(&app_handle)?;
+            mcp::register_commands(&app_handle)?;
             ssh_keys::register_commands(&app_handle)?;
             crypto::register_commands(&app_handle)?;
             config::register_commands(&app_handle)?;
@@ -188,6 +196,9 @@ pub fn run() {
                 db::cancel::CancelRegistry::new(),
             )));
             app.manage(db::history::HistoryManager::new(50));
+
+            // 初始化 MCP 模块（外部服务器生命周期管理器）
+            app.manage(mcp::McpServerManager::new());
 
             log::info!("✅ SSH ECHO initialized successfully");
             Ok(())

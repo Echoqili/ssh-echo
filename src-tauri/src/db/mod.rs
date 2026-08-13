@@ -23,6 +23,7 @@ use crate::ssh::{
 };
 
 pub mod cancel;
+pub mod er;
 pub mod history;
 pub mod influx;
 pub mod tunnel;
@@ -399,6 +400,21 @@ pub async fn db_list_databases(
 
     match &conn.pool {
         DbPool::Sql(pool) => {
+            if matches!(conn.config.db_type, DbType::SQLite) {
+                let rows = sqlx::query("PRAGMA database_list")
+                    .fetch_all(pool)
+                    .await
+                    .map_err(|e| Error::Database(format!("List databases failed: {}", e)))?;
+                let dbs: Vec<String> = rows
+                    .iter()
+                    .map(|row| {
+                        use sqlx::Row;
+                        row.try_get::<String, _>("name").unwrap_or_default()
+                    })
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                return Ok(dbs);
+            }
             let query = match conn.config.db_type {
                 DbType::MySQL => "SHOW DATABASES",
                 DbType::PostgreSQL | DbType::Oscar => "SELECT datname::text FROM pg_database WHERE datistemplate = false AND datallowconn = true",
@@ -431,21 +447,28 @@ pub async fn db_list_databases(
         }
         #[cfg(feature = "db-influxdb")]
         DbPool::Influx(client) => {
-            // InfluxDB 1.x: SHOW DATABASES
-            // InfluxDB 2.x: 通过 bucket API 列出（需 token，TODO）
-            let series = client
-                .run_influxql("SHOW DATABASES")
-                .await
-                .map_err(|e| Error::Database(format!("InfluxDB list databases failed: {}", e)))?;
-            let dbs: Vec<String> = series
-                .into_iter()
-                .flat_map(|s| {
-                    s.values.into_iter().filter_map(|v| {
-                        v.into_iter().next().and_then(|x| x.as_str().map(String::from))
+            if client.is_v2() {
+                // InfluxDB 2.x：通过 bucket API 列出存储桶
+                client
+                    .list_buckets()
+                    .await
+                    .map_err(|e| Error::Database(format!("InfluxDB 2.x list buckets failed: {}", e)))
+            } else {
+                // InfluxDB 1.x: SHOW DATABASES
+                let series = client
+                    .run_influxql("SHOW DATABASES")
+                    .await
+                    .map_err(|e| Error::Database(format!("InfluxDB list databases failed: {}", e)))?;
+                let dbs: Vec<String> = series
+                    .into_iter()
+                    .flat_map(|s| {
+                        s.values.into_iter().filter_map(|v| {
+                            v.into_iter().next().and_then(|x| x.as_str().map(String::from))
+                        })
                     })
-                })
-                .collect();
-            Ok(dbs)
+                    .collect();
+                Ok(dbs)
+            }
         }
         #[cfg(feature = "db-oracle")]
         DbPool::Oracle(conn) => {
@@ -483,6 +506,29 @@ pub async fn db_list_tables(
 
     match &conn.pool {
         DbPool::Sql(pool) => {
+            if matches!(conn.config.db_type, DbType::SQLite) {
+                let rows = sqlx::query(
+                    "SELECT name FROM sqlite_master \
+                     WHERE type = 'table' AND name NOT LIKE 'sqlite_%' \
+                     ORDER BY name",
+                )
+                .fetch_all(pool)
+                .await
+                .map_err(|e| Error::Database(format!("List tables failed: {}", e)))?;
+                let tables: Vec<TableInfo> = rows
+                    .iter()
+                    .map(|row| {
+                        use sqlx::Row;
+                        TableInfo {
+                            name: row.try_get::<String, _>("name").unwrap_or_default(),
+                            schema: Some(database.clone()),
+                            table_type: "BASE TABLE".to_string(),
+                            rows: None,
+                        }
+                    })
+                    .collect();
+                return Ok(tables);
+            }
             let (rows, _schema_col) = match conn.config.db_type {
                 DbType::MySQL => {
                     sqlx::query(&format!("USE `{}`", database.replace('`', "``")))
@@ -578,26 +624,43 @@ pub async fn db_list_tables(
         }
         #[cfg(feature = "db-influxdb")]
         DbPool::Influx(client) => {
-            // InfluxDB measurement 视为"表"
-            let q = format!("SHOW MEASUREMENTS ON \"{}\"", database.replace('"', "\\\""));
-            let series = client
-                .run_influxql(&q)
-                .await
-                .map_err(|e| Error::Database(format!("InfluxDB list measurements failed: {}", e)))?;
-            let tables: Vec<TableInfo> = series
-                .into_iter()
-                .flat_map(|s| {
-                    s.values.into_iter().filter_map(|v| {
-                        v.into_iter().next().and_then(|x| x.as_str().map(|name| TableInfo {
-                            name: name.to_string(),
-                            schema: Some(database.clone()),
-                            table_type: "MEASUREMENT".to_string(),
-                            rows: None,
-                        }))
+            if client.is_v2() {
+                // InfluxDB 2.x：bucket 即 database 参数，列出其 measurements
+                let names = client
+                    .list_measurements(&database)
+                    .await
+                    .map_err(|e| Error::Database(format!("InfluxDB 2.x list measurements failed: {}", e)))?;
+                Ok(names
+                    .into_iter()
+                    .map(|name| TableInfo {
+                        name,
+                        schema: Some(database.clone()),
+                        table_type: "MEASUREMENT".to_string(),
+                        rows: None,
                     })
-                })
-                .collect();
-            Ok(tables)
+                    .collect())
+            } else {
+                // InfluxDB 1.x：measurement 视为"表"
+                let q = format!("SHOW MEASUREMENTS ON \"{}\"", database.replace('"', "\\\""));
+                let series = client
+                    .run_influxql(&q)
+                    .await
+                    .map_err(|e| Error::Database(format!("InfluxDB list measurements failed: {}", e)))?;
+                let tables: Vec<TableInfo> = series
+                    .into_iter()
+                    .flat_map(|s| {
+                        s.values.into_iter().filter_map(|v| {
+                            v.into_iter().next().and_then(|x| x.as_str().map(|name| TableInfo {
+                                name: name.to_string(),
+                                schema: Some(database.clone()),
+                                table_type: "MEASUREMENT".to_string(),
+                                rows: None,
+                            }))
+                        })
+                    })
+                    .collect();
+                Ok(tables)
+            }
         }
         #[cfg(feature = "db-oracle")]
         DbPool::Oracle(conn) => {
@@ -631,6 +694,54 @@ pub async fn db_list_tables(
     }
 }
 
+/// 将 InfluxDB FIELD KEYS / TAG KEYS 的 series 映射为 ColumnInfo
+///
+/// 1.x（`SHOW FIELD KEYS`/`SHOW TAG KEYS`）与 2.x（`schema.fieldKeys`/`schema.tagKeys`
+/// 的 Flux 结果）列结构一致：字段列 `fieldKey`/`fieldType`，标签列 `tagKey`。
+#[cfg(feature = "db-influxdb")]
+fn influx_series_to_columns(series: &[influx::InfluxSeries]) -> Vec<ColumnInfo> {
+    let mut columns = Vec::new();
+    for s in series {
+        let field_idx = s.columns.iter().position(|c| c == "fieldKey");
+        let type_idx = s.columns.iter().position(|c| c == "fieldType");
+        let tag_idx = s.columns.iter().position(|c| c == "tagKey");
+        if field_idx.is_some() || type_idx.is_some() {
+            for v in &s.values {
+                let name = field_idx
+                    .and_then(|i| v.get(i))
+                    .and_then(|x| x.as_str())
+                    .unwrap_or_default()
+                    .to_string();
+                let dtype = type_idx
+                    .and_then(|i| v.get(i))
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("string")
+                    .to_string();
+                columns.push(ColumnInfo {
+                    name,
+                    data_type: dtype,
+                    nullable: true,
+                    is_primary_key: false,
+                    default_value: None,
+                });
+            }
+        } else if let Some(ti) = tag_idx {
+            for v in &s.values {
+                if let Some(name) = v.get(ti).and_then(|x| x.as_str()).map(String::from) {
+                    columns.push(ColumnInfo {
+                        name,
+                        data_type: "tag".to_string(),
+                        nullable: false,
+                        is_primary_key: false,
+                        default_value: None,
+                    });
+                }
+            }
+        }
+    }
+    columns
+}
+
 /// 描述表结构
 #[tauri::command]
 pub async fn db_describe_table(
@@ -644,6 +755,29 @@ pub async fn db_describe_table(
 
     match &conn.pool {
         DbPool::Sql(pool) => {
+            if matches!(conn.config.db_type, DbType::SQLite) {
+                let safe_table = table.replace('"', "\"\"");
+                let rows = sqlx::query(&format!("PRAGMA table_info(\"{}\")", safe_table))
+                    .fetch_all(pool)
+                    .await
+                    .map_err(|e| Error::Database(format!("Describe table failed: {}", e)))?;
+                let columns: Vec<ColumnInfo> = rows
+                    .iter()
+                    .map(|row| {
+                        use sqlx::Row;
+                        let notnull: i64 = row.try_get::<i64, _>("notnull").unwrap_or(0);
+                        let pk: i64 = row.try_get::<i64, _>("pk").unwrap_or(0);
+                        ColumnInfo {
+                            name: row.try_get::<String, _>("name").unwrap_or_default(),
+                            data_type: row.try_get::<String, _>("type").unwrap_or_default(),
+                            nullable: notnull == 0,
+                            is_primary_key: pk > 0,
+                            default_value: row.try_get::<Option<String>, _>("dflt_value").unwrap_or(None),
+                        }
+                    })
+                    .collect();
+                return Ok(columns);
+            }
             let (rows, key_col) = match conn.config.db_type {
                 DbType::MySQL => {
                     let rows = sqlx::query(
@@ -765,52 +899,68 @@ pub async fn db_describe_table(
         }
         #[cfg(feature = "db-influxdb")]
         DbPool::Influx(client) => {
-            // InfluxDB：合并 SHOW FIELD KEYS + SHOW TAG KEYS
-            let db_safe = database.replace('"', "\\\"");
-            let m_safe = table.replace('"', "\\\"");
-            let q = format!(
-                "SHOW FIELD KEYS ON \"{}\" FROM \"{}\"",
-                db_safe, m_safe
-            );
-            let series = client
-                .run_influxql(&q)
-                .await
-                .map_err(|e| Error::Database(format!("InfluxDB show field keys failed: {}", e)))?;
-            let mut columns: Vec<ColumnInfo> = Vec::new();
-            for s in series {
-                let col_idx = s.columns.iter().position(|c| c == "fieldKey");
-                let type_idx = s.columns.iter().position(|c| c == "fieldType");
-                for v in s.values {
-                    let name = col_idx.and_then(|i| v.get(i)).and_then(|x| x.as_str()).unwrap_or_default().to_string();
-                    let dtype = type_idx.and_then(|i| v.get(i)).and_then(|x| x.as_str()).unwrap_or("string").to_string();
-                    columns.push(ColumnInfo {
+            let mut columns: Vec<ColumnInfo> = if client.is_v2() {
+                // InfluxDB 2.x：通过 Flux schema.fieldKeys / schema.tagKeys
+                let db_safe = database.replace('"', "\\\"");
+                let m_safe = table.replace('"', "\\\"");
+                let field_flux = format!(
+                    "import \"influxdata/influxdb/schema\"\nschema.fieldKeys(bucket: \"{}\", measurement: \"{}\")",
+                    db_safe, m_safe
+                );
+                let csv = client
+                    .run_flux_csv(&field_flux)
+                    .await
+                    .map_err(|e| Error::Database(format!("InfluxDB 2.x field keys failed: {}", e)))?;
+                let (fields, _) = influx::parse_schema_keys_csv(&csv)
+                    .map_err(|e| Error::Database(format!("InfluxDB 2.x schema parse failed: {}", e)))?;
+                let mut cols: Vec<ColumnInfo> = fields
+                    .into_iter()
+                    .map(|(name, ty)| ColumnInfo {
                         name,
-                        data_type: dtype,
+                        data_type: ty,
                         nullable: true,
                         is_primary_key: false,
                         default_value: None,
-                    });
-                }
-            }
-            // tag keys
-            let q = format!("SHOW TAG KEYS ON \"{}\" FROM \"{}\"", db_safe, m_safe);
-            let series = client
-                .run_influxql(&q)
-                .await
-                .map_err(|e| Error::Database(format!("InfluxDB show tag keys failed: {}", e)))?;
-            for s in series {
-                for v in s.values {
-                    if let Some(name) = v.into_iter().next().and_then(|x| x.as_str().map(String::from)) {
-                        columns.push(ColumnInfo {
+                    })
+                    .collect();
+                // tag keys（失败不阻断字段列表）
+                let tag_flux = format!(
+                    "import \"influxdata/influxdb/schema\"\nschema.tagKeys(bucket: \"{}\", measurement: \"{}\")",
+                    db_safe, m_safe
+                );
+                if let Ok(tag_csv) = client.run_flux_csv(&tag_flux).await {
+                    if let Ok((_, tag_names)) = influx::parse_schema_keys_csv(&tag_csv) {
+                        cols.extend(tag_names.into_iter().map(|name| ColumnInfo {
                             name,
                             data_type: "tag".to_string(),
                             nullable: false,
                             is_primary_key: false,
                             default_value: None,
-                        });
+                        }));
                     }
                 }
-            }
+                cols
+            } else {
+                // InfluxDB 1.x：合并 SHOW FIELD KEYS + SHOW TAG KEYS
+                let db_safe = database.replace('"', "\\\"");
+                let m_safe = table.replace('"', "\\\"");
+                let q = format!(
+                    "SHOW FIELD KEYS ON \"{}\" FROM \"{}\"",
+                    db_safe, m_safe
+                );
+                let series = client
+                    .run_influxql(&q)
+                    .await
+                    .map_err(|e| Error::Database(format!("InfluxDB show field keys failed: {}", e)))?;
+                let mut cols = influx_series_to_columns(&series);
+                let q = format!("SHOW TAG KEYS ON \"{}\" FROM \"{}\"", db_safe, m_safe);
+                let series = client
+                    .run_influxql(&q)
+                    .await
+                    .map_err(|e| Error::Database(format!("InfluxDB show tag keys failed: {}", e)))?;
+                cols.extend(influx_series_to_columns(&series));
+                cols
+            };
             // 默认 time 字段
             if !columns.iter().any(|c| c.name == "time") {
                 columns.insert(0, ColumnInfo {
@@ -1190,12 +1340,25 @@ async fn run_query(
                             } else {
                                 let type_info = v.type_info();
                                 let type_name = type_info.name();
-                                if type_name == "INT" || type_name == "BIGINT" {
+                                if type_name == "INT" || type_name == "BIGINT" || type_name == "INTEGER" {
                                     row.try_get::<i64, _>(i).map(serde_json::Value::from).unwrap_or(serde_json::Value::Null)
-                                } else if type_name == "FLOAT" || type_name == "DOUBLE" || type_name == "DECIMAL" {
+                                } else if type_name == "FLOAT" || type_name == "DOUBLE" || type_name == "DECIMAL" || type_name == "REAL" {
                                     row.try_get::<f64, _>(i).map(serde_json::Value::from).unwrap_or(serde_json::Value::Null)
                                 } else if type_name == "BOOLEAN" || type_name == "BOOL" {
                                     row.try_get::<bool, _>(i).map(serde_json::Value::from).unwrap_or(serde_json::Value::Null)
+                                } else if type_name == "BLOB" {
+                                    match row.try_get::<Vec<u8>, _>(i) {
+                                        Ok(bytes) => serde_json::Value::String(String::from_utf8_lossy(&bytes).to_string()),
+                                        Err(_) => serde_json::Value::Null,
+                                    }
+                                } else if type_name == "NUMERIC" {
+                                    if let Ok(v) = row.try_get::<i64, _>(i) {
+                                        serde_json::Value::from(v)
+                                    } else if let Ok(v) = row.try_get::<f64, _>(i) {
+                                        serde_json::Value::from(v)
+                                    } else {
+                                        row.try_get::<String, _>(i).map(serde_json::Value::from).unwrap_or(serde_json::Value::Null)
+                                    }
                                 } else {
                                     row.try_get::<String, _>(i).map(serde_json::Value::from).unwrap_or(serde_json::Value::Null)
                                 }
@@ -1708,7 +1871,36 @@ async fn create_pool(
         DbType::Oracle => Err(Error::Database(
             "Oracle support not enabled (feature db-oracle). 注意：启用后需安装 Oracle Instant Client 作为运行时依赖".into()
         )),
-        DbType::SQLite => Err(Error::Database("SQLite not yet supported".into())),
+        DbType::SQLite => {
+            let database = config.database.clone().ok_or_else(|| {
+                Error::Database("SQLite 需要在 'database' 字段提供文件路径（或使用 ':memory:' 内存库）".into())
+            })?;
+            let url = sqlite_connection_url(&database)?;
+            let pool = sqlx::AnyPool::connect(&url)
+                .await
+                .map_err(|e| {
+                    let safe = crate::security::redact_url_password(&e.to_string());
+                    Error::Database(format!("SQLite connect failed: {}", safe))
+                })?;
+            Ok(DbPool::Sql(pool))
+        }
+    }
+}
+
+/// 构建 SQLite 连接 URL
+///
+/// - `:memory:` → 进程内内存库（每次连接独立，适合临时查询/测试）
+/// - 绝对路径（含 Windows `C:\...`）→ `sqlite:///abs/path`
+/// - 相对路径 → `sqlite://rel/path`
+fn sqlite_connection_url(database: &str) -> Result<String> {
+    if database == ":memory:" {
+        return Ok("sqlite::memory:".to_string());
+    }
+    let normalized = database.replace('\\', "/");
+    if std::path::Path::new(&normalized).is_absolute() {
+        Ok(format!("sqlite:///{}", normalized))
+    } else {
+        Ok(format!("sqlite://{}", normalized))
     }
 }
 
@@ -1968,5 +2160,47 @@ mod serde_tests {
         assert_eq!(serialized["isQuery"], true);
         assert_eq!(serialized["lastInsertId"], 9);
         assert!(serialized.get("affected_rows").is_none());
+    }
+}
+
+#[cfg(test)]
+mod sqlite_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn sqlite_connection_url_handles_memory_and_files() {
+        assert_eq!(sqlite_connection_url(":memory:").unwrap(), "sqlite::memory:");
+        let rel = sqlite_connection_url("app.db").unwrap();
+        assert!(rel.starts_with("sqlite://") && !rel.starts_with("sqlite:///"));
+        let abs = sqlite_connection_url("/var/data/app.db").unwrap();
+        assert!(abs.starts_with("sqlite:///"));
+        // Windows 绝对路径：反斜杠应被规整
+        assert!(sqlite_connection_url("C:\\data\\app.db").unwrap().starts_with("sqlite:///"));
+    }
+
+    #[tokio::test]
+    async fn sqlite_query_serializes_typed_columns() {
+        sqlx::any::install_default_drivers();
+        let pool = sqlx::AnyPool::connect("sqlite::memory:").await.unwrap();
+        let mut conn = pool.acquire().await.unwrap();
+        sqlx::query("CREATE TABLE t (i INTEGER, r REAL, s TEXT, b BLOB)")
+            .execute(&mut *conn)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO t VALUES (42, 3.14, 'hi', X'0102')")
+            .execute(&mut *conn)
+            .await
+            .unwrap();
+
+        let res = run_query(&mut conn, "SELECT i, r, s, b FROM t").await.unwrap();
+        assert_eq!(res.columns, vec!["i", "r", "s", "b"]);
+        assert_eq!(res.rows.len(), 1);
+        // INTEGER 必须序列化为数字（旧实现会落入 else 分支取字符串失败 → Null）
+        assert_eq!(res.rows[0][0], json!(42));
+        assert_eq!(res.rows[0][1], json!(3.14));
+        assert_eq!(res.rows[0][2], json!("hi"));
+        // BLOB 应序列化为字符串（utf8 lossy），而非 Null
+        assert!(res.rows[0][3].is_string());
     }
 }

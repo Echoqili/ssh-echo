@@ -15,6 +15,7 @@ import {
   Moon,
   Monitor,
   TerminalSquare,
+  Bot,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useTranslation } from "react-i18next";
@@ -35,6 +36,7 @@ export function Sidebar() {
     { to: "/docker", icon: Container, label: t("nav.docker") },
     { to: "/forward", icon: Network, label: t("nav.forward") },
     { to: "/monitor", icon: Activity, label: t("nav.monitor") },
+    { to: "/mcp", icon: Bot, label: t("nav.mcp") },
     { to: "/batch", icon: TerminalSquare, label: t("nav.batch") },
     { to: "/snippets", icon: Code2, label: t("nav.snippets") },
     { to: "/keys", icon: KeyRound, label: t("nav.keys") },

@@ -104,6 +104,31 @@ impl AutocompleteEngine {
         self.remote_files = files;
     }
 
+    /// 当前已缓存的远程命令数量（用于同步回执）
+    pub fn remote_commands_len(&self) -> usize {
+        self.remote_commands.len()
+    }
+
+    /// 解析 `compgen -c` 的原始输出，返回去重、限长的命令名列表。
+///
+/// - 逐行 trim 并跳过空行；
+/// - 用 HashSet 去重；
+/// - 超过 `max` 的条目丢弃（避免极端环境下命令爆炸）。
+pub fn parse_compgen_output(raw: &str, max: usize) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for line in raw.lines() {
+        let c = line.trim();
+        if c.is_empty() {
+            continue;
+        }
+        if seen.insert(c.to_string()) && out.len() < max {
+            out.push(c.to_string());
+        }
+    }
+    out
+}
+
     /// 加载历史
     pub fn load_history(&mut self, entries: Vec<HistoryEntry>) {
         for e in entries {
@@ -881,7 +906,7 @@ mod tests {
 
     #[test]
     fn suggest_command_token_then_flags() {
-        let mut e = AutocompleteEngine::new();
+        let e = AutocompleteEngine::new();
         // 第 0 位：命令补全
         let res = e.suggest("gr", 10);
         assert!(res.iter().any(|r| r.text == "grep"));
@@ -939,5 +964,22 @@ mod tests {
         res = e.suggest("cat home/user/a", 40);
         assert!(res.iter().any(|r| r.text == "home/user/a.txt"));
         assert!(!res.iter().any(|r| r.text == "home/user/b.txt"));
+    }
+
+    #[test]
+    fn parse_compgen_output_dedupes_trims_and_caps() {
+        let raw = "ls\n  grep \ngit\nls\nsed\n\n   \ngit\n";
+        let cmds = AutocompleteEngine::parse_compgen_output(raw, 2000);
+        assert_eq!(cmds, vec!["ls", "grep", "git", "sed"]);
+
+        // 超 max 截断
+        let big = (0..10).map(|i| format!("cmd{i}")).collect::<Vec<_>>().join("\n");
+        let capped = AutocompleteEngine::parse_compgen_output(&big, 3);
+        assert_eq!(capped.len(), 3);
+    }
+
+    #[test]
+    fn parse_compgen_output_handles_empty() {
+        assert!(AutocompleteEngine::parse_compgen_output("   \n\n", 100).is_empty());
     }
 }

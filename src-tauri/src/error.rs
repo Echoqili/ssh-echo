@@ -42,6 +42,9 @@ pub enum Error {
     #[error("Monitor error: {0}")]
     Monitor(String),
 
+    #[error("MCP error: {0}")]
+    Mcp(String),
+
     #[error("Other: {0}")]
     Other(String),
 }
@@ -66,6 +69,7 @@ impl Serialize for Error {
             Database(&'a str),
             Docker(&'a str),
             Monitor(&'a str),
+            Mcp(&'a str),
             Other(&'a str),
         }
 
@@ -82,6 +86,7 @@ impl Serialize for Error {
             Error::Database(m) => ErrorRepr::Database(m),
             Error::Docker(m) => ErrorRepr::Docker(m),
             Error::Monitor(m) => ErrorRepr::Monitor(m),
+            Error::Mcp(m) => ErrorRepr::Mcp(m),
             Error::Other(m) => ErrorRepr::Other(m),
         };
         repr.serialize(serializer)

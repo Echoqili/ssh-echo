@@ -54,6 +54,9 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 }
 
+// 与 ErrorBoundary 同文件并列定义辅助展示组件；react-refresh 对「类组件 + 函数组件」同文件会误报，
+// 该警告为良性，显式关闭以免阻塞 --max-warnings 0 的 lint CI 门禁。
+// eslint-disable-next-line react-refresh/only-export-components
 function ErrorFallback({
   error,
   showDetails,

@@ -1,11 +1,11 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Loader2, FolderSearch, Database, Server, X, CheckCircle2, AlertTriangle } from "lucide-react";
+import { Loader2, FolderSearch, Database, Server, Terminal, Network, X, CheckCircle2, AlertTriangle } from "lucide-react";
 import { sshApi, type ImportResult, type SshConnectConfig } from "@/lib/tauri";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 
-type Source = "auto" | "dbeaver" | "datagrip";
+type Source = "auto" | "dbeaver" | "datagrip" | "mobaxterm" | "winscp";
 
 interface Props {
   /** 已存在连接的 (host, port, user) 去重键集合，避免重复导入 */
@@ -34,8 +34,11 @@ export function ImportMultiSourceDialog({ existingKeys, onClose, onApply }: Prop
       } else if (source === "dbeaver") {
         const r = await sshApi.importDbeaver();
         list = r ? [r] : [];
+      } else if (source === "mobaxterm") {
+        const r = await sshApi.importMobaxterm();
+        list = r ? [r] : [];
       } else {
-        const r = await sshApi.importDatagrip();
+        const r = await sshApi.importWinscp();
         list = r ? [r] : [];
       }
 
@@ -132,7 +135,7 @@ export function ImportMultiSourceDialog({ existingKeys, onClose, onApply }: Prop
           </p>
 
           {/* 扫描按钮组 */}
-          <div className="mb-4 grid grid-cols-3 gap-2">
+          <div className="mb-4 grid grid-cols-2 gap-2 md:grid-cols-3">
             <ScanButton
               active={scanning === "auto"}
               disabled={scanning !== null}
@@ -153,6 +156,20 @@ export function ImportMultiSourceDialog({ existingKeys, onClose, onApply }: Prop
               icon={Server}
               label={t("settings.importFromDatagrip")}
               onClick={() => void doScan("datagrip")}
+            />
+            <ScanButton
+              active={scanning === "mobaxterm"}
+              disabled={scanning !== null}
+              icon={Terminal}
+              label={t("settings.importFromMobaxterm")}
+              onClick={() => void doScan("mobaxterm")}
+            />
+            <ScanButton
+              active={scanning === "winscp"}
+              disabled={scanning !== null}
+              icon={Network}
+              label={t("settings.importFromWinscp")}
+              onClick={() => void doScan("winscp")}
             />
           </div>
 
