@@ -281,7 +281,16 @@
     "disconnectedHint": "网络中断或服务器主动关闭了连接，点击下方按钮尝试恢复。",
     "keepaliveInterval": "心跳间隔（秒）",
     "keepaliveIntervalHint": "每隔指定秒数检测一次 SSH 连接状态，发现断开会自动通知前端。设为 0 表示禁用心跳保活。",
-    "keepaliveDisabled": "已禁用心跳保活，长时间空闲的连接可能不会被及时检测到断开。"
+    "keepaliveDisabled": "已禁用心跳保活，长时间空闲的连接可能不会被及时检测到断开。",
+    "tabReorderHint": "拖拽可调整顺序 · 中键关闭 · 右键更多操作",
+    "tabMenuClose": "关闭",
+    "tabMenuCloseOthers": "关闭其他",
+    "tabMenuCloseRight": "关闭右侧",
+    "closeConfirmTitle": "确认关闭连接",
+    "closeConfirmConnected": "该会话仍处于连接状态，关闭将断开与服务器的连接。",
+    "closeConfirmMany": "即将关闭 {{count}} 个仍处于连接状态的会话。",
+    "confirm": "确认关闭",
+    "cancel": "取消"
   },
   "sftp": {
     "title": "文件管理",

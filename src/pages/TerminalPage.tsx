@@ -30,6 +30,7 @@ import { sshApi, type Suggestion } from "@/lib/tauri";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
+import { moveTab, tabsExcept, tabsAfter } from "@/lib/tabUtils";
 
 type SplitMode = "none" | "horizontal" | "vertical";
 
@@ -70,6 +71,17 @@ export function TerminalPage() {
   const [snippetForm, setSnippetForm] = useState({ name: "", command: "", tags: "" });
   // P1-3：重连中会话集合，用于按钮禁用与 loading 动画
   const [reconnectingIds, setReconnectingIds] = useState<Set<string>>(new Set());
+
+  // 标签管理增强：拖拽重排 / 右键菜单 / 关闭确认
+  const [dragId, setDragId] = useState<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<{ index: number; pos: "before" | "after" } | null>(null);
+  const [tabMenu, setTabMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  const [pendingClose, setPendingClose] = useState<{ ids: string[]; connected: boolean } | null>(null);
+  // 供全局键盘处理器读取最新值（避免闭包陈旧）
+  const tabsRef = useRef<string[]>(tabs);
+  const activeTabRef = useRef<string | null>(activeTab);
+  tabsRef.current = tabs;
+  activeTabRef.current = activeTab;
 
   const inputRefs = useRef<Map<string, (data: string) => void>>(new Map());
   const draggingRef = useRef(false);
@@ -188,31 +200,74 @@ export function TerminalPage() {
     [splitMode],
   );
 
-  const closeTab = async (id: string, e?: React.MouseEvent) => {
-    e?.stopPropagation();
-    try {
-      await sshApi.disconnect(id);
-    } catch {}
-    removeSession(id);
-    setTabs((prev) => prev.filter((tabId) => tabId !== id));
-    // 关闭的会话若正是副 pane，清空副 pane 选择
-    if (splitSessionId === id) setSplitSessionId(null);
-    if (activeTab === id) {
-      const remaining = tabs.filter((tabId) => tabId !== id);
-      if (remaining.length > 0) {
-        const next = remaining[remaining.length - 1];
-        setActiveTab(next);
-        setActive(next);
-        navigate(`/terminal/${next}`);
-      } else {
-        setActiveTab(null);
-        setActive(null);
-        navigate("/terminal");
-      }
-    }
-  };
+  const isConnected = useCallback(
+    (id: string) => sessions.find((s) => s.id === id)?.status === "connected",
+    [sessions],
+  );
 
-  const newTab = () => navigate("/");
+  /**
+   * 真正执行关闭（可批量）。断开连接 + 移除会话 + 修正激活态/副 pane。
+   * 由 requestCloseTab / requestCloseMany 在用户确认后调用。
+   */
+  const closeTabNow = useCallback(
+    async (ids: string[]) => {
+      if (ids.length === 0) return;
+      await Promise.all(
+        ids.map((id) =>
+          sshApi
+            .disconnect(id)
+            .catch(() => undefined),
+        ),
+      );
+      ids.forEach((id) => removeSession(id));
+      setTabs((prev) => prev.filter((tabId) => !ids.includes(tabId)));
+      // 被关闭的会话若正是副 pane，清空副 pane 选择
+      ids.forEach((id) => {
+        if (splitSessionId === id) setSplitSessionId(null);
+      });
+      // 若当前激活标签在关闭列表中，切换到剩余最后一个（或全部关闭则回首页）
+      if (ids.includes(activeTab ?? "")) {
+        const remaining = tabsRef.current.filter((tabId) => !ids.includes(tabId));
+        if (remaining.length > 0) {
+          const next = remaining[remaining.length - 1];
+          setActiveTab(next);
+          setActive(next);
+          navigate(`/terminal/${next}`);
+        } else {
+          setActiveTab(null);
+          setActive(null);
+          navigate("/terminal");
+        }
+      }
+    },
+    [activeTab, navigate, removeSession, setActive, setSplitSessionId, splitSessionId],
+  );
+
+  /**
+   * 用户请求关闭单个标签：已连接的会话先弹确认框，避免误关生产连接。
+   */
+  const requestCloseTab = useCallback(
+    (id: string) => {
+      if (isConnected(id)) setPendingClose({ ids: [id], connected: true });
+      else void closeTabNow([id]);
+    },
+    [closeTabNow, isConnected],
+  );
+
+  /**
+   * 批量关闭（关闭其他 / 关闭右侧）：只要其中任一为已连接会话，就先弹确认框。
+   */
+  const requestCloseMany = useCallback(
+    (ids: string[]) => {
+      if (ids.length === 0) return;
+      const anyConnected = ids.some(isConnected);
+      if (anyConnected) setPendingClose({ ids, connected: true });
+      else void closeTabNow(ids);
+    },
+    [closeTabNow, isConnected],
+  );
+
+  const newTab = useCallback(() => navigate("/"), [navigate]);
 
   const toggleRecording = async () => {
     if (!activeTab || recordingBusy) return;
@@ -266,6 +321,111 @@ export function TerminalPage() {
     [reconnectingIds, reconnect, t],
   );
 
+  // 切换 / 跳转标签（供键盘快捷键与右键菜单复用）
+  const activateTab = useCallback(
+    (id: string) => {
+      setActiveTab(id);
+      setActive(id);
+      navigate(`/terminal/${id}`);
+    },
+    [navigate, setActive],
+  );
+
+  // 标签键盘快捷键（输入焦点落在输入框/文本域时跳过，避免劫持正常输入）
+  useEffect(() => {
+    const isTyping = (el: EventTarget | null) =>
+      el instanceof HTMLElement &&
+      !!el.closest('input, textarea, [contenteditable="true"]');
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      if (isTyping(e.target)) return;
+      const list = tabsRef.current;
+      if (list.length === 0) return;
+      if (e.key === "Tab" && !e.shiftKey) {
+        e.preventDefault();
+        const i = list.indexOf(activeTabRef.current ?? "");
+        const next = list[(i + 1) % list.length] ?? list[0];
+        activateTab(next);
+      } else if (e.key === "Tab" && e.shiftKey) {
+        e.preventDefault();
+        const i = list.indexOf(activeTabRef.current ?? "");
+        const prev = list[(i - 1 + list.length) % list.length] ?? list[0];
+        activateTab(prev);
+      } else if (e.key.toLowerCase() === "w") {
+        e.preventDefault();
+        const cur = activeTabRef.current;
+        if (cur) requestCloseTab(cur);
+      } else if (e.key.toLowerCase() === "t") {
+        e.preventDefault();
+        newTab();
+      } else if (/^[1-9]$/.test(e.key)) {
+        e.preventDefault();
+        const target = list[parseInt(e.key, 10) - 1];
+        if (target) activateTab(target);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [activateTab, newTab, requestCloseTab]);
+
+  // 右键菜单打开时，监听 Esc / 滚动 / 缩放自动关闭
+  useEffect(() => {
+    if (!tabMenu) return;
+    const close = () => setTabMenu(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") close();
+    };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("scroll", close, true);
+    window.addEventListener("resize", close);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("resize", close);
+    };
+  }, [tabMenu]);
+
+  // 拖拽重排：记录拖动源、计算插入位置、落点时调用 moveTab
+  const onTabDragStart = (e: React.DragEvent, id: string) => {
+    setDragId(id);
+    e.dataTransfer.effectAllowed = "move";
+    try {
+      e.dataTransfer.setData("text/plain", id);
+    } catch {}
+  };
+  const onTabDragOver = (e: React.DragEvent, index: number) => {
+    if (!dragId) return;
+    e.preventDefault();
+    const rect = e.currentTarget.getBoundingClientRect();
+    const pos: "before" | "after" =
+      e.clientX < rect.left + rect.width / 2 ? "before" : "after";
+    setDropTarget({ index, pos });
+  };
+  const onTabDrop = (e: React.DragEvent, index: number) => {
+    e.preventDefault();
+    if (!dragId) return;
+    const from = tabsRef.current.indexOf(dragId);
+    if (from < 0) return;
+    let to = index + (dropTarget?.pos === "after" ? 1 : 0);
+    if (from < to) to -= 1;
+    if (to >= 0 && to < tabsRef.current.length) {
+      setTabs((prev) => moveTab(prev, from, to));
+    }
+    setDragId(null);
+    setDropTarget(null);
+  };
+  const onTabDragEnd = () => {
+    setDragId(null);
+    setDropTarget(null);
+  };
+
+  // 右键菜单：关闭 / 关闭其他 / 关闭右侧
+  const openTabMenu = (id: string, e: React.MouseEvent) => {
+    e.preventDefault();
+    setTabMenu({ id, x: e.clientX, y: e.clientY });
+  };
+  const closeTabMenu = useCallback(() => setTabMenu(null), []);
+
   const activeSession = sessions.find((s) => s.id === activeTab);
 
   // 副 pane 可选会话：排除当前激活 tab
@@ -303,25 +463,42 @@ export function TerminalPage() {
               {t("terminal.empty")}
             </div>
           ) : (
-            tabs.map((id) => {
+            tabs.map((id, i) => {
               const s = sessions.find((x) => x.id === id);
               const isActive = id === activeTab;
               const isReconnecting = reconnectingIds.has(id);
               const canReconnect =
                 s && !isReconnecting && (s.status === "disconnected" || s.status === "error");
+              const isDropBefore = dropTarget?.index === i && dropTarget.pos === "before";
+              const isDropAfter = dropTarget?.index === i && dropTarget.pos === "after";
               return (
                 <div
                   key={id}
+                  draggable
+                  title={t("terminal.tabReorderHint")}
                   onClick={() => {
                     setActiveTab(id);
                     setActive(id);
                     navigate(`/terminal/${id}`);
                   }}
+                  onMouseDown={(e) => {
+                    if (e.button === 1) {
+                      e.preventDefault();
+                      requestCloseTab(id);
+                    }
+                  }}
+                  onContextMenu={(e) => openTabMenu(id, e)}
+                  onDragStart={(e) => onTabDragStart(e, id)}
+                  onDragOver={(e) => onTabDragOver(e, i)}
+                  onDrop={(e) => onTabDrop(e, i)}
+                  onDragEnd={onTabDragEnd}
                   className={cn(
                     "group flex h-9 cursor-pointer items-center gap-2 border-r px-3 text-xs transition-colors",
                     isActive
                       ? "border-b-2 border-b-primary bg-background"
                       : "text-muted-foreground hover:bg-accent/50",
+                    (isDropBefore || isDropAfter) &&
+                      "outline outline-2 -outline-offset-2 outline-primary",
                   )}
                 >
                   {s?.status === "connected" ? (
@@ -347,7 +524,10 @@ export function TerminalPage() {
                     </button>
                   )}
                   <button
-                    onClick={(e) => closeTab(id, e)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      requestCloseTab(id);
+                    }}
                     className="ml-1 rounded p-0.5 opacity-0 transition-opacity hover:bg-destructive/20 group-hover:opacity-100"
                   >
                     <X className="h-3 w-3" />
@@ -677,6 +857,66 @@ export function TerminalPage() {
           </div>
         </div>
       )}
+
+      {/* 标签右键菜单：关闭 / 关闭其他 / 关闭右侧 */}
+      {tabMenu && (
+        <>
+          <div
+            className="fixed inset-0 z-40"
+            onMouseDown={closeTabMenu}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              closeTabMenu();
+            }}
+          />
+          <div
+            className="fixed z-50 min-w-[160px] rounded-md border bg-card py-1 shadow-xl"
+            style={{ left: tabMenu.x, top: tabMenu.y }}
+            onMouseDown={(e) => e.stopPropagation()}
+          >
+            <button
+              onClick={() => {
+                requestCloseTab(tabMenu.id);
+                closeTabMenu();
+              }}
+              className="block w-full px-3 py-1.5 text-left text-xs hover:bg-accent"
+            >
+              {t("terminal.tabMenuClose")}
+            </button>
+            <button
+              onClick={() => {
+                requestCloseMany(tabsExcept(tabsRef.current, tabMenu.id));
+                closeTabMenu();
+              }}
+              className="block w-full px-3 py-1.5 text-left text-xs hover:bg-accent"
+            >
+              {t("terminal.tabMenuCloseOthers")}
+            </button>
+            <button
+              onClick={() => {
+                requestCloseMany(tabsAfter(tabsRef.current, tabMenu.id));
+                closeTabMenu();
+              }}
+              className="block w-full px-3 py-1.5 text-left text-xs hover:bg-accent"
+            >
+              {t("terminal.tabMenuCloseRight")}
+            </button>
+          </div>
+        </>
+      )}
+
+      {/* 关闭已连接会话的确认框 */}
+      {pendingClose && (
+        <TabCloseConfirm
+          count={pendingClose.ids.length}
+          onConfirm={() => {
+            const ids = pendingClose.ids;
+            setPendingClose(null);
+            void closeTabNow(ids);
+          }}
+          onCancel={() => setPendingClose(null)}
+        />
+      )}
     </div>
   );
 }
@@ -995,6 +1235,65 @@ function ReconnectingOverlay() {
       <div className="flex items-center gap-2 rounded-md border bg-card px-4 py-2 text-xs shadow">
         <RefreshCw className="h-3.5 w-3.5 animate-spin text-amber-500" />
         <span>{t("terminal.reconnecting")}</span>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * 关闭已连接会话前的确认框。
+ *
+ * - 单标签：提示该连接仍活跃，关闭会断开服务器会话。
+ * - 多标签：提示将关闭 N 个连接。
+ * - Enter 确认 / Esc 取消。
+ */
+function TabCloseConfirm({
+  count,
+  onConfirm,
+  onCancel,
+}: {
+  count: number;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  const { t } = useTranslation();
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onCancel();
+      else if (e.key === "Enter") onConfirm();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onConfirm, onCancel]);
+  return (
+    <div
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40"
+      onMouseDown={onCancel}
+    >
+      <div
+        className="w-80 rounded-lg border bg-card p-4 shadow-xl"
+        onMouseDown={(e) => e.stopPropagation()}
+      >
+        <p className="text-sm font-medium">{t("terminal.closeConfirmTitle")}</p>
+        <p className="mt-1 text-xs text-muted-foreground">
+          {count > 1
+            ? t("terminal.closeConfirmMany", { count })
+            : t("terminal.closeConfirmConnected")}
+        </p>
+        <div className="mt-4 flex justify-end gap-2">
+          <button
+            onClick={onCancel}
+            className="rounded border px-3 py-1 text-xs transition-colors hover:bg-accent"
+          >
+            {t("terminal.cancel")}
+          </button>
+          <button
+            onClick={onConfirm}
+            className="rounded bg-destructive px-3 py-1 text-xs font-medium text-destructive-foreground transition-colors hover:bg-destructive/90"
+          >
+            {t("terminal.confirm")}
+          </button>
+        </div>
       </div>
     </div>
   );

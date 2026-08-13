@@ -281,7 +281,16 @@
     "disconnectedHint": "The network dropped or the server closed the connection. Click below to retry.",
     "keepaliveInterval": "Keepalive interval (seconds)",
     "keepaliveIntervalHint": "Probe SSH connection status every N seconds. When a drop is detected, the frontend is notified automatically. Set to 0 to disable keepalive.",
-    "keepaliveDisabled": "Keepalive is disabled. Long-idle connections may not be detected as dropped promptly."
+    "keepaliveDisabled": "Keepalive is disabled. Long-idle connections may not be detected as dropped promptly.",
+    "tabReorderHint": "Drag to reorder · Middle-click to close · Right-click for more",
+    "tabMenuClose": "Close",
+    "tabMenuCloseOthers": "Close Others",
+    "tabMenuCloseRight": "Close to the Right",
+    "closeConfirmTitle": "Close connection?",
+    "closeConfirmConnected": "This session is still connected. Closing it will disconnect from the server.",
+    "closeConfirmMany": "This will close {{count}} still-connected sessions.",
+    "confirm": "Close",
+    "cancel": "Cancel"
   },
   "sftp": {
     "title": "File Manager",
