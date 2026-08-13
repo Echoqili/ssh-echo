@@ -306,7 +306,8 @@ fn parse_datagrip_xml(
                         host: std::mem::take(&mut cur.host),
                         port: cur.port,
                         user: std::mem::take(&mut cur.user),
-                        auth_method: "publickey".to_string(),
+                        // DataGrip XML 不导出私钥路径，默认走密码认证；用户可在连接设置里改公钥。
+                        auth_method: "password".to_string(),
                         password: None,
                         identity_file: None,
                         identity_passphrase: None,

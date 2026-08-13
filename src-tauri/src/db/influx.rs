@@ -326,6 +326,37 @@ pub fn series_to_table(series: &[InfluxSeries]) -> (Vec<String>, Vec<Vec<serde_j
 ///
 /// 简化解析：取最后一组 #group,false 列作为表头
 /// 完整 CSV 解析参考 influxdb_client 的实现
+/// RFC4180 风格 CSV 单行切分，正确处理引号包裹字段与 `""` 转义。
+/// 例如 `"a,b",c` → `["a,b", "c"]`，避免字段内逗号导致解析错位。
+fn split_csv_line(line: &str) -> Vec<String> {
+    let mut fields = Vec::new();
+    let mut cur = String::new();
+    let mut in_quotes = false;
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => {
+                if in_quotes {
+                    if chars.peek() == Some(&'"') {
+                        chars.next();
+                        cur.push('"');
+                    } else {
+                        in_quotes = false;
+                    }
+                } else {
+                    in_quotes = true;
+                }
+            }
+            ',' if !in_quotes => {
+                fields.push(std::mem::take(&mut cur));
+            }
+            _ => cur.push(c),
+        }
+    }
+    fields.push(cur);
+    fields
+}
+
 fn parse_flux_csv(csv: &str) -> Result<Vec<InfluxSeries>> {
     use std::io::{BufRead, Cursor};
     let cursor = Cursor::new(csv.as_bytes());
@@ -343,9 +374,9 @@ fn parse_flux_csv(csv: &str) -> Result<Vec<InfluxSeries>> {
         if line.starts_with('#') {
             continue;
         }
-        let fields: Vec<&str> = line.split(',').collect();
+        let fields: Vec<String> = split_csv_line(&line);
         if columns.is_empty() {
-            columns = fields.iter().map(|s| s.to_string()).collect();
+            columns = fields;
         } else {
             let row: Vec<serde_json::Value> = fields
                 .iter()
@@ -430,8 +461,8 @@ pub fn parse_schema_keys_csv(csv: &str) -> Result<(Vec<(String, String)>, Vec<St
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        let cols: Vec<&str> = line.split(',').collect();
-        let first = cols.first().copied().unwrap_or("");
+        let cols: Vec<String> = split_csv_line(&line);
+        let first = cols.first().map(|s| s.as_str()).unwrap_or("");
         if first == "fieldKey" {
             mode = Some("field");
             continue;
@@ -442,13 +473,13 @@ pub fn parse_schema_keys_csv(csv: &str) -> Result<(Vec<(String, String)>, Vec<St
         }
         if let Some(kind) = mode {
             if kind == "field" {
-                let name = cols.first().copied().unwrap_or("").to_string();
-                let ty = cols.get(1).copied().unwrap_or("string").to_string();
+                let name = cols.first().map(|s| s.as_str()).unwrap_or("").to_string();
+                let ty = cols.get(1).map(|s| s.as_str()).unwrap_or("string").to_string();
                 if !name.is_empty() {
                     fields.push((name, ty));
                 }
             } else if kind == "tag" {
-                let name = cols.first().copied().unwrap_or("").to_string();
+                let name = cols.first().map(|s| s.as_str()).unwrap_or("").to_string();
                 if !name.is_empty() {
                     tags.push(name);
                 }

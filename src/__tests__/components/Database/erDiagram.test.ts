@@ -27,7 +27,7 @@ describe("computeLayout", () => {
 
   it("uses grid columns based on sqrt(table count)", () => {
     // 4 tables -> ceil(sqrt(4)) = 2 columns
-    const layout = computeLayout(makeSchema(4), false);
+    const layout = computeLayout(makeSchema(4));
     expect(layout.nodes).toHaveLength(4);
     const [n0, n1, n2, n3] = layout.nodes;
     expect(n0.x).toBe(0);

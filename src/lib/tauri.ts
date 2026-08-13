@@ -253,7 +253,7 @@ export const dbApi = {
   /** 执行 SQL（自动判断查询/非查询） */
   execute: (connId: string, sql: string, queryId?: string) =>
     invokeToast<QueryResult>("db_execute", { connId, sql, queryId }),
-  /** 鍙栨秷姝ｅ湪鎵ц鐨?SQL */
+  /** 取消正在执行的 SQL */
   cancelQuery: (queryId: string) =>
     invokeToast<void>("db_cancel_query", { queryId }),
   /** 列出所有活跃连接 ID */

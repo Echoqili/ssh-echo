@@ -531,10 +531,6 @@ pub async fn db_list_tables(
             }
             let (rows, _schema_col) = match conn.config.db_type {
                 DbType::MySQL => {
-                    sqlx::query(&format!("USE `{}`", database.replace('`', "``")))
-                        .execute(pool)
-                        .await
-                        .map_err(|e| Error::Database(format!("USE database failed: {}", e)))?;
                     let rows = sqlx::query(
                         "SELECT TABLE_NAME, TABLE_TYPE, TABLE_ROWS \
                          FROM information_schema.TABLES \
@@ -1876,7 +1872,11 @@ async fn create_pool(
                 Error::Database("SQLite 需要在 'database' 字段提供文件路径（或使用 ':memory:' 内存库）".into())
             })?;
             let url = sqlite_connection_url(&database)?;
-            let pool = sqlx::AnyPool::connect(&url)
+            // SQLite 内存库（:memory:）每个连接独立；用单连接池确保查询间共享同一库，
+            // 否则第二条查询会落到空库。文件库也用单连接避免写锁竞争。
+            let pool = sqlx::any::AnyPoolOptions::new()
+                .max_connections(1)
+                .connect(&url)
                 .await
                 .map_err(|e| {
                     let safe = crate::security::redact_url_password(&e.to_string());
@@ -1889,7 +1889,7 @@ async fn create_pool(
 
 /// 构建 SQLite 连接 URL
 ///
-/// - `:memory:` → 进程内内存库（每次连接独立，适合临时查询/测试）
+/// - `:memory:` → 进程内共享内存库（经单连接池在查询间共享，适合临时查询/测试）
 /// - 绝对路径（含 Windows `C:\...`）→ `sqlite:///abs/path`
 /// - 相对路径 → `sqlite://rel/path`
 fn sqlite_connection_url(database: &str) -> Result<String> {
