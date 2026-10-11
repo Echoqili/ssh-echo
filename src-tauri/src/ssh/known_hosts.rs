@@ -20,6 +20,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use base64::Engine;
 use russh::keys::{PublicKey, HashAlg};
 use crate::{Error, Result};
 
@@ -108,9 +109,8 @@ impl KnownHosts {
                 continue;
             }
             let host_port = parts[0];
-            let key_type = parts[1];
-            let public_key = parts[2];
-            let fingerprint_sha256 = fingerprint_from_parts(key_type, public_key);
+            let (key_type, public_key) = normalize_legacy_key(parts[1], parts[2]);
+            let fingerprint_sha256 = fingerprint_from_parts(&key_type, &public_key);
 
             let (host, port) = if host_port.starts_with('[') {
                 // IPv6: [::1]:22
@@ -130,8 +130,8 @@ impl KnownHosts {
             hosts.push(KnownHost {
                 host,
                 port,
-                key_type: key_type.to_string(),
-                public_key: public_key.to_string(),
+                key_type,
+                public_key,
                 fingerprint_sha256,
                 added_at: 0,
             });
@@ -224,6 +224,27 @@ impl KnownHosts {
     }
 }
 
+/// Older releases stored Ed25519 public keys using Rust's Debug format.
+/// Recover only those exact 32 public-key bytes, keeping the existing trust.
+fn normalize_legacy_key(key_type: &str, public_key: &str) -> (String, String) {
+    if key_type == "unknown" {
+        if let Some(bytes) = public_key
+            .strip_prefix("PublicKey { key_data: Ed25519(Ed25519PublicKey([")
+            .and_then(|rest| rest.strip_suffix("])), comment: \"\" }"))
+            .and_then(|bytes| bytes.split(',').map(|byte| byte.trim().parse::<u8>()).collect::<std::result::Result<Vec<_>, _>>().ok())
+            .filter(|bytes| bytes.len() == 32)
+        {
+            let mut encoded = Vec::new();
+            encoded.extend_from_slice(&11u32.to_be_bytes());
+            encoded.extend_from_slice(b"ssh-ed25519");
+            encoded.extend_from_slice(&32u32.to_be_bytes());
+            encoded.extend_from_slice(&bytes);
+            return ("ssh-ed25519".into(), base64::engine::general_purpose::STANDARD.encode(encoded));
+        }
+    }
+    (key_type.into(), public_key.into())
+}
+
 fn fingerprint_from_parts(key_type: &str, public_key: &str) -> String {
     let encoded = format!("{} {}", key_type, public_key);
     PublicKey::from_openssh(&encoded)
@@ -234,6 +255,21 @@ fn fingerprint_from_parts(key_type: &str, public_key: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_parse_legacy_ed25519_preserves_trusted_key() {
+        let content = "example.com:22 unknown PublicKey { key_data: Ed25519(Ed25519PublicKey([142, 13, 44, 42, 64, 55, 42, 50, 119, 157, 141, 122, 188, 153, 92, 233, 29, 34, 18, 252, 127, 150, 114, 14, 187, 127, 231, 37, 195, 74, 13, 43])), comment: \"\" }";
+        let hosts = KnownHosts::parse(content).unwrap();
+        assert_eq!(hosts[0].key_type, "ssh-ed25519");
+        assert_eq!(hosts[0].fingerprint_sha256, "SHA256:SXwCaopILPfOcxwpzQ9hex6rLO8DFV9eeMVHVnyPVIs");
+    }
+
+    #[test]
+    fn test_malformed_legacy_key_is_not_trusted() {
+        let content = "example.com:22 unknown PublicKey { key_data: Ed25519(Ed25519PublicKey([142, 13])), comment: \"\" }";
+        let hosts = KnownHosts::parse(content).unwrap();
+        assert!(hosts[0].fingerprint_sha256.is_empty());
+    }
 
     #[test]
     fn test_parse_simple() {

@@ -162,6 +162,14 @@ pnpm test:e2e         # Playwright smoke tests
 pnpm test 192.168.58.130 user pass
 ```
 
+The opt-in Rust live test runs the actual SSH command handlers in a windowless
+Tauri app, including PTY output events, concurrent sessions, reconnect and cleanup.
+Set `SSH_TEST_HOST`, `SSH_TEST_USER`, and `SSH_TEST_PASSWORD` in your environment
+(optionally `SSH_TEST_PORT`), then run
+`cargo test --manifest-path src-tauri/Cargo.toml --test ssh_live`.
+Without `SSH_TEST_HOST`, this test reports a skip. It uses the application's
+existing host-key verification and only executes read-only remote commands.
+
 ## 🤝 Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). All contributions welcome — please read the OpenSpec workflow first.

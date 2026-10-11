@@ -119,8 +119,9 @@ pub async fn ssh_connect(
         cfg_for_blocking.user, cfg_for_blocking.host, cfg_for_blocking.port, keepalive_interval
     );
     let result = tokio::task::spawn_blocking(move || {
-        let rt = tokio::runtime::Runtime::new().map_err(|e| Error::Other(e.to_string()))?;
-        rt.block_on(ssh_connect_impl(&state, cfg_for_blocking, keepalive_interval))
+        // russh spawns connection tasks on the entered runtime. Use the
+        // application's runtime so those tasks survive this command returning.
+        tauri::async_runtime::block_on(ssh_connect_impl(&state, cfg_for_blocking, keepalive_interval))
     })
     .await
     .map_err(|e| Error::Other(e.to_string()))?;
@@ -409,8 +410,7 @@ pub async fn ssh_reconnect(
     log::info!("[ssh_reconnect] offloading reconnect to blocking thread for session {}", session_id);
 
     let result = tokio::task::spawn_blocking(move || {
-        let rt = tokio::runtime::Runtime::new().map_err(|e| Error::Other(e.to_string()))?;
-        rt.block_on(sessions.reconnect(&id_for_blocking, keepalive_interval))
+        tauri::async_runtime::block_on(sessions.reconnect(&id_for_blocking, keepalive_interval))
     })
     .await
     .map_err(|e| Error::Other(e.to_string()))?;

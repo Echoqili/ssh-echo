@@ -8,7 +8,7 @@ use std::sync::Mutex as StdMutex;
 use uuid::Uuid;
 use tauri::{AppHandle, Emitter};
 use russh::Channel;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 use super::client::SshClient;
 use super::command::CommandResult;
 use super::port_forward::RemoteForwardEvent;
@@ -21,8 +21,20 @@ pub type SessionId = String;
 
 /// PTY Shell 状态
 pub struct PtyShell {
-    channel: Channel<russh::client::Msg>,
+    control: mpsc::Sender<ShellRequest>,
+    task: tokio::task::JoinHandle<()>,
     app_handle: AppHandle,
+}
+
+enum ShellRequest {
+    Write(String, oneshot::Sender<Result<()>>),
+    Resize(u16, u16, oneshot::Sender<Result<()>>),
+}
+
+impl Drop for PtyShell {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
 }
 
 /// 会话摘要（返回给前端）
@@ -303,9 +315,10 @@ impl SessionManager {
         }
 
         // 先关闭所有 PTY Shell
-        let shells = self.shells.read().await;
-        if let Some(shell) = shells.get(id) {
+        let shell = self.shells.write().await.remove(id);
+        if let Some(shell) = shell {
             let shell = shell.lock().await;
+            shell.task.abort();
             // 发送关闭事件
             shell.app_handle.emit("ssh://closed", serde_json::json!({
                 "sessionId": id,
@@ -369,31 +382,46 @@ impl SshSession {
     /// 启动 PTY Shell（实时数据流）
     pub async fn start_shell(&self, cols: u16, rows: u16) -> Result<()> {
         let mut client = self.client.lock().await;
-        let channel = client.open_shell(cols, rows).await?;
+        let mut channel = client.open_shell(cols, rows).await?;
 
         let app_handle = self.app_handle.lock().unwrap().clone()
             .ok_or_else(|| Error::Ssh("AppHandle not set".into()))?;
 
-        let shell = PtyShell {
-            channel,
-            app_handle,
-        };
-
-        let shell = Arc::new(Mutex::new(shell));
-        self.shells.write().await.insert(self.id.clone(), shell.clone());
-
-        // 启动后台任务读取输出并推送事件
+        // One task owns the channel and selects between output and controls.
+        // Waiting for output must never hold the lock needed by input/resize.
+        let (control, mut requests) = mpsc::channel::<ShellRequest>(32);
         let session_id = self.id.clone();
         let recordings = self.recordings.clone();
-        tokio::spawn(async move {
-            let mut shell = shell.lock().await;
+        let output_app = app_handle.clone();
+        let task = tokio::spawn(async move {
             use russh::ChannelMsg;
 
-            while let Some(msg) = shell.channel.wait().await {
+            loop {
+                let msg = tokio::select! {
+                    request = requests.recv() => {
+                        match request {
+                            Some(ShellRequest::Write(data, reply)) => {
+                                let result = channel.data(data.as_bytes()).await.map_err(Error::from);
+                                let _ = reply.send(result);
+                            }
+                            Some(ShellRequest::Resize(cols, rows, reply)) => {
+                                let result = channel.window_change(cols.into(), rows.into(), 0, 0).await.map_err(Error::from);
+                                let _ = reply.send(result);
+                            }
+                            None => {
+                                let _ = channel.close().await;
+                                break;
+                            }
+                        }
+                        continue;
+                    }
+                    msg = channel.wait() => msg,
+                };
+                let Some(msg) = msg else { break; };
                 match msg {
                     ChannelMsg::Data { ref data } => {
                         let output = String::from_utf8_lossy(data);
-                        shell.app_handle.emit("ssh://output", serde_json::json!({
+                        output_app.emit("ssh://output", serde_json::json!({
                             "sessionId": session_id.clone(),
                             "data": output
                         })).ok();
@@ -401,21 +429,21 @@ impl SshSession {
                     }
                     ChannelMsg::ExtendedData { ref data, ext: 1 } => {
                         let output = String::from_utf8_lossy(data);
-                        shell.app_handle.emit("ssh://output", serde_json::json!({
+                        output_app.emit("ssh://output", serde_json::json!({
                             "sessionId": session_id.clone(),
                             "data": output
                         })).ok();
                         recordings.append_output(&session_id, output.as_ref()).await;
                     }
                     ChannelMsg::ExitStatus { exit_status } => {
-                        shell.app_handle.emit("ssh://closed", serde_json::json!({
+                        output_app.emit("ssh://closed", serde_json::json!({
                             "sessionId": session_id.clone(),
                             "code": exit_status
                         })).ok();
                         break;
                     }
                     ChannelMsg::Eof => {
-                        shell.app_handle.emit("ssh://closed", serde_json::json!({
+                        output_app.emit("ssh://closed", serde_json::json!({
                             "sessionId": session_id.clone(),
                             "code": 0
                         })).ok();
@@ -426,29 +454,36 @@ impl SshSession {
             }
         });
 
+        let shell = Arc::new(Mutex::new(PtyShell { control, task, app_handle }));
+        self.shells.write().await.insert(self.id.clone(), shell);
+
         Ok(())
     }
 
     /// 向 PTY Shell 写入数据（用户输入）
     pub async fn write_shell(&self, data: &str) -> Result<()> {
-        let shells = self.shells.read().await;
-        let shell = shells.get(&self.id)
-            .ok_or_else(|| Error::Ssh("Shell not started".into()))?;
-
-        let shell = shell.lock().await;
-        shell.channel.data(data.as_bytes()).await?;
-        Ok(())
+        let control = self.shell_control().await?;
+        let (reply, response) = oneshot::channel();
+        control.send(ShellRequest::Write(data.to_string(), reply)).await
+            .map_err(|_| Error::Ssh("Shell closed".into()))?;
+        response.await.map_err(|_| Error::Ssh("Shell closed".into()))?
     }
 
     /// 调整 PTY Shell 大小
     pub async fn resize_shell(&self, cols: u16, rows: u16) -> Result<()> {
+        let control = self.shell_control().await?;
+        let (reply, response) = oneshot::channel();
+        control.send(ShellRequest::Resize(cols, rows, reply)).await
+            .map_err(|_| Error::Ssh("Shell closed".into()))?;
+        response.await.map_err(|_| Error::Ssh("Shell closed".into()))?
+    }
+
+    async fn shell_control(&self) -> Result<mpsc::Sender<ShellRequest>> {
         let shells = self.shells.read().await;
         let shell = shells.get(&self.id)
             .ok_or_else(|| Error::Ssh("Shell not started".into()))?;
-
         let shell = shell.lock().await;
-        shell.channel.window_change(cols.into(), rows.into(), 0u32, 0u32).await?;
-        Ok(())
+        Ok(shell.control.clone())
     }
 
     /// 打开 direct-tcpip 通道（用于端口转发 / 数据库隧道）
