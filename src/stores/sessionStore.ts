@@ -29,23 +29,22 @@ export const useSessionStore = create<SessionState>()((set, get) => ({
   activeSessionId: null,
   addSession: (session) =>
     set((state) => {
-      // 按 host:port 去重，避免同一服务器出现多个标签
-      const dup = state.sessions.find(
-        (s) => s.host === session.host && s.port === session.port,
-      );
+      // 后端 ID 是会话身份；同一服务器可以有多个独立连接。
+      const dup = state.sessions.find((s) => s.id === session.id);
       if (dup) {
-        // 已存在 → 复用并激活（更新状态和时间）
+        // 同一个会话重新注册时更新元数据，保留调用方的真实状态。
         return {
           sessions: state.sessions.map((s) =>
-            s.id === dup.id
-              ? { ...session, id: dup.id, status: "connected", lastActiveAt: Date.now() }
-              : s
+            s.id === dup.id ? { ...s, ...session } : s,
           ),
           activeSessionId: dup.id,
         };
       }
       // 不存在 → 新增
-      return { sessions: [...state.sessions, session], activeSessionId: session.id };
+      return {
+        sessions: [...state.sessions, session],
+        activeSessionId: session.id,
+      };
     }),
   removeSession: (id) =>
     set((state) => ({
@@ -58,7 +57,7 @@ export const useSessionStore = create<SessionState>()((set, get) => ({
     // P1-3：断开/出错时保留会话条目，仅更新状态，让用户可以点击「重连」恢复
     set((state) => ({
       sessions: state.sessions.map((s) =>
-        s.id === id ? { ...s, status, lastActiveAt: Date.now() } : s
+        s.id === id ? { ...s, status, lastActiveAt: Date.now() } : s,
       ),
     })),
   reconnect: async (id) => {
@@ -73,4 +72,3 @@ export const useSessionStore = create<SessionState>()((set, get) => ({
     }
   },
 }));
-

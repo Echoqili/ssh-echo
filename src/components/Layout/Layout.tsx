@@ -1,4 +1,6 @@
+import { Suspense } from "react";
 import { Outlet } from "react-router-dom";
+import { Skeleton } from "@/components/Skeleton/Skeleton";
 import { Sidebar } from "./Sidebar";
 import { StatusBar } from "./StatusBar";
 import { TitleBar } from "./TitleBar";
@@ -18,7 +20,9 @@ export function Layout() {
       <div className="flex flex-1 overflow-hidden">
         <Sidebar />
         <main className="flex-1 overflow-hidden">
-          <Outlet />
+          <Suspense fallback={<Skeleton variant="card" className="m-4" />}>
+            <Outlet />
+          </Suspense>
         </main>
       </div>
       <StatusBar />

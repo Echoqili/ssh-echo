@@ -1,26 +1,59 @@
-import { useEffect, useState } from "react";
+import { lazy, useEffect, useState } from "react";
 import { Routes, Route, Navigate } from "react-router-dom";
 import { Toaster, toast } from "sonner";
 import { Layout } from "@/components/Layout/Layout";
 import { HomePage } from "@/pages/HomePage";
-import { TerminalPage } from "@/pages/TerminalPage";
-import { SftpPage } from "@/pages/SftpPage";
-import { DatabasePage } from "@/pages/DatabasePage";
-import { DockerPage } from "@/pages/DockerPage";
-import { PortForwardPage } from "@/pages/PortForwardPage";
-import { BatchExecPage } from "@/pages/BatchExecPage";
-import { AuditPage } from "@/pages/AuditPage";
-import { SnippetPage } from "@/pages/SnippetPage";
-import { SshKeysPage } from "@/pages/SshKeysPage";
-import { MonitorPage } from "@/pages/MonitorPage";
-import { McpPage } from "@/pages/McpPage";
-import { SettingsPage } from "@/pages/SettingsPage";
 import { GlobalCommandPalette } from "@/components/CommandPalette/GlobalCommandPalette";
 import { ErrorBoundary } from "@/components/ErrorBoundary/ErrorBoundary";
 import { useThemeStore } from "@/stores/themeStore";
 import { useI18n } from "@/i18n";
-import { reportEvent, getSentryDsn, initSentry, isEnabled } from "@/lib/telemetry";
+import {
+  reportEvent,
+  getSentryDsn,
+  initSentry,
+  isEnabled,
+} from "@/lib/telemetry";
 import { listenSshError } from "@/lib/tauri";
+
+// 首页直接加载，其他页面及其大型依赖在进入对应功能时加载。
+const TerminalPage = lazy(() =>
+  import("@/pages/TerminalPage").then((m) => ({ default: m.TerminalPage })),
+);
+const SftpPage = lazy(() =>
+  import("@/pages/SftpPage").then((m) => ({ default: m.SftpPage })),
+);
+const DatabasePage = lazy(() =>
+  import("@/pages/DatabasePage").then((m) => ({ default: m.DatabasePage })),
+);
+const DockerPage = lazy(() =>
+  import("@/pages/DockerPage").then((m) => ({ default: m.DockerPage })),
+);
+const PortForwardPage = lazy(() =>
+  import("@/pages/PortForwardPage").then((m) => ({
+    default: m.PortForwardPage,
+  })),
+);
+const BatchExecPage = lazy(() =>
+  import("@/pages/BatchExecPage").then((m) => ({ default: m.BatchExecPage })),
+);
+const AuditPage = lazy(() =>
+  import("@/pages/AuditPage").then((m) => ({ default: m.AuditPage })),
+);
+const SnippetPage = lazy(() =>
+  import("@/pages/SnippetPage").then((m) => ({ default: m.SnippetPage })),
+);
+const SshKeysPage = lazy(() =>
+  import("@/pages/SshKeysPage").then((m) => ({ default: m.SshKeysPage })),
+);
+const MonitorPage = lazy(() =>
+  import("@/pages/MonitorPage").then((m) => ({ default: m.MonitorPage })),
+);
+const McpPage = lazy(() =>
+  import("@/pages/McpPage").then((m) => ({ default: m.McpPage })),
+);
+const SettingsPage = lazy(() =>
+  import("@/pages/SettingsPage").then((m) => ({ default: m.SettingsPage })),
+);
 
 export default function App() {
   const { theme } = useThemeStore();
@@ -104,7 +137,10 @@ export default function App() {
             </span>
           </div>
           <div className="h-1 w-32 overflow-hidden rounded-full bg-muted">
-            <div className="h-full animate-pulse rounded-full bg-primary" style={{ width: "60%" }} />
+            <div
+              className="h-full animate-pulse rounded-full bg-primary"
+              style={{ width: "60%" }}
+            />
           </div>
           <p className="mt-3 text-xs text-muted-foreground">Loading...</p>
         </div>
