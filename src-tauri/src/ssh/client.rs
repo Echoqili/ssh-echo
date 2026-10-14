@@ -327,14 +327,10 @@ impl SshClient {
         }
     }
 
-    /// 单次连接尝试内部逻辑
-    async fn connect_once_inner(&mut self) -> Result<()> {
-        let started = Instant::now();
-        let timeout_secs = self.config.timeout.max(1);
+    fn transport_config(&self) -> russh::client::Config {
         log::debug!(
-            "[{}] building russh config (inactivity_timeout={}s, kex={:?})",
+            "[{}] building russh config (no idle timeout, kex={:?})",
             self.config.host,
-            timeout_secs,
             &[
                 "curve25519-sha256",
                 "curve25519-sha256@libssh.org",
@@ -342,8 +338,10 @@ impl SshClient {
             ][..]
         );
 
-        let config = russh::client::Config {
-            inactivity_timeout: Some(Duration::from_secs(timeout_secs)),
+        russh::client::Config {
+            // connect_once enforces the establishment deadline separately.
+            // Idle terminals must remain connected until explicitly closed.
+            inactivity_timeout: None,
             preferred: Preferred {
                 kex: std::borrow::Cow::Owned(vec![
                     kex::Name::try_from("curve25519-sha256").unwrap(),
@@ -353,8 +351,13 @@ impl SshClient {
                 ..Default::default()
             },
             ..Default::default()
-        };
-        let config = Arc::new(config);
+        }
+    }
+
+    /// 单次连接尝试内部逻辑
+    async fn connect_once_inner(&mut self) -> Result<()> {
+        let started = Instant::now();
+        let config = Arc::new(self.transport_config());
 
         // 加载已知主机（TOFU 持久化）
         let known_hosts = KnownHosts::load_default().unwrap_or_else(|e| {
@@ -582,6 +585,48 @@ impl SshClient {
     /// 用于 keepalive 监控任务定期探测死连接。
     pub fn is_closed(&self) -> bool {
         self.handle.as_ref().map(|h| h.is_closed()).unwrap_or(true)
+    }
+}
+
+#[cfg(test)]
+mod live_transport_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn idle_connection_outlives_establishment_timeout() {
+        struct Server;
+        impl russh::server::Handler for Server {
+            type Error = russh::Error;
+            async fn auth_none(&mut self, _: &str) -> std::result::Result<russh::server::Auth, Self::Error> {
+                Ok(russh::server::Auth::Accept)
+            }
+        }
+        struct Client;
+        impl russh::client::Handler for Client {
+            type Error = russh::Error;
+            async fn check_server_key(&mut self, _: &PublicKey) -> std::result::Result<bool, Self::Error> {
+                Ok(true) // Ephemeral key for this isolated loopback connection only.
+            }
+        }
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let mut config = russh::server::Config::default();
+        config.keys.push(russh::keys::PrivateKey::random(&mut rand::rngs::OsRng, russh::keys::Algorithm::Ed25519).unwrap());
+        let server_task = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            russh::server::run_stream(Arc::new(config), stream, Server).await.unwrap().await
+        });
+        let host: HostConfig = serde_json::from_value(serde_json::json!({
+            "name": "loopback", "host": "127.0.0.1", "user": "test", "timeout": 1
+        })).unwrap();
+        let config = SshClient::new(host).transport_config();
+        let mut handle = russh::client::connect(Arc::new(config), address, Client).await.unwrap();
+        assert!(handle.authenticate_none("test").await.unwrap().success());
+        tokio::time::sleep(Duration::from_millis(1300)).await;
+        let still_connected = !handle.is_closed();
+        let _ = handle.disconnect(Disconnect::ByApplication, "test complete", "en").await;
+        server_task.abort();
+        assert!(still_connected, "connection timeout must not terminate an established idle SSH session");
     }
 }
 

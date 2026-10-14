@@ -68,8 +68,26 @@ async fn run(app: &tauri::App, config: HostConfig) -> Result<(), String> {
     }
     println!("PASS: same-host sessions have independent backend IDs");
 
+    let started = std::time::Instant::now();
+    let files = tokio::time::timeout(Duration::from_secs(5), ssh_echo_lib::sftp::sftp_list_dir(app.state(), first.clone(), "/etc".into()))
+        .await.map_err(|_| "SFTP directory listing timed out".to_string())?.map_err(|e| e.to_string())?;
+    if !files.iter().any(|file| file.name == "os-release") {
+        return Err("SFTP listing did not contain /etc/os-release".into());
+    }
+    let content = ssh_echo_lib::sftp::sftp_read_file(app.state(), first.clone(), "/etc/os-release".into()).await.map_err(|e| e.to_string())?;
+    if !String::from_utf8_lossy(&content).contains("PRETTY_NAME=") {
+        return Err("SFTP file contents did not match the remote OS metadata".into());
+    }
+    println!("PASS: real SFTP listing and file read ({}ms)", started.elapsed().as_millis());
+
     verify_shell(app, &first).await?;
     println!("PASS: PTY start, resize, input and Tauri output event");
+
+    // A connection timeout limits establishment, not the lifetime of an idle session.
+    tokio::time::sleep(Duration::from_secs(12)).await;
+    let result = ssh::ssh_execute(app.state(), first.clone(), "printf idle-alive".into()).await.map_err(|e| e.to_string())?;
+    if result.stdout != "idle-alive" { return Err("session did not survive an idle period".into()); }
+    println!("PASS: SSH session survives idle longer than connection timeout");
 
     ssh::ssh_reconnect(app.state(), app.state(), first.clone()).await.map_err(|e| e.to_string())?;
     let result = ssh::ssh_execute(app.state(), first.clone(), "printf reconnected".into()).await.map_err(|e| e.to_string())?;

@@ -88,7 +88,15 @@ async fn create_sftp_session(
 
     // 打开 SFTP 通道
     let channel = client.open_channel().await?;
+    drop(client);
 
+    initialize_sftp_channel(channel).await
+}
+
+async fn initialize_sftp_channel(channel: russh::Channel<russh::client::Msg>) -> Result<SftpSession> {
+    // A session channel must enter the SFTP subsystem before binary SFTP INIT.
+    channel.request_subsystem(true, "sftp").await
+        .map_err(|e| Error::Ssh(format!("SFTP subsystem request error: {}", e)))?;
     // 将 Channel 转换为 Stream（AsyncRead + AsyncWrite）
     let stream = channel.into_stream();
 
@@ -573,6 +581,58 @@ pub async fn sftp_write_range(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[tokio::test]
+    async fn sftp_initialization_requests_subsystem_over_real_ssh() {
+        use std::sync::Arc;
+        use russh::{server, client, Channel, ChannelId, CryptoVec};
+
+        struct Server { requested: bool }
+        impl server::Handler for Server {
+            type Error = russh::Error;
+            async fn auth_none(&mut self, _: &str) -> std::result::Result<server::Auth, Self::Error> {
+                Ok(server::Auth::Accept)
+            }
+            async fn channel_open_session(&mut self, _: Channel<server::Msg>, _: &mut server::Session) -> std::result::Result<bool, Self::Error> {
+                Ok(true)
+            }
+            async fn subsystem_request(&mut self, id: ChannelId, name: &str, session: &mut server::Session) -> std::result::Result<(), Self::Error> {
+                self.requested = name == "sftp";
+                if self.requested { session.channel_success(id)?; } else { session.channel_failure(id)?; }
+                Ok(())
+            }
+            async fn data(&mut self, id: ChannelId, _: &[u8], session: &mut server::Session) -> std::result::Result<(), Self::Error> {
+                if self.requested {
+                    // SFTP VERSION response, version 3; only handshake is exercised.
+                    session.data(id, CryptoVec::from_slice(&[0, 0, 0, 5, 2, 0, 0, 0, 3]))?;
+                }
+                Ok(())
+            }
+        }
+        struct Client;
+        impl client::Handler for Client {
+            type Error = russh::Error;
+            async fn check_server_key(&mut self, _: &russh::keys::PublicKey) -> std::result::Result<bool, Self::Error> {
+                // This key is generated solely for the isolated loopback server.
+                Ok(true)
+            }
+        }
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let mut config = server::Config::default();
+        config.keys.push(russh::keys::PrivateKey::random(&mut rand::rngs::OsRng, russh::keys::Algorithm::Ed25519).unwrap());
+        let server_task = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            server::run_stream(Arc::new(config), stream, Server { requested: false }).await.unwrap().await
+        });
+        let mut handle = client::connect(Arc::new(client::Config::default()), address, Client).await.unwrap();
+        assert!(handle.authenticate_none("test").await.unwrap().success());
+        let channel = handle.channel_open_session().await.unwrap();
+        let result = tokio::time::timeout(std::time::Duration::from_secs(2), initialize_sftp_channel(channel)).await;
+        let _ = handle.disconnect(russh::Disconnect::ByApplication, "test complete", "en").await;
+        server_task.abort();
+        assert!(matches!(result, Ok(Ok(_))), "SFTP handshake must request its subsystem before sending INIT");
+    }
 
     #[test]
     fn file_entry_serializes_for_frontend_camel_case() {
