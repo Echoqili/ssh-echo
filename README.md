@@ -145,6 +145,9 @@ See [openspec/README.md](openspec/README.md) for details.
 
 ## 🧪 Testing
 
+Project changes, verification scope, and remaining work are tracked in
+[项目改动与待办记录](docs/project-status.md).
+
 ```bash
 # Frontend
 pnpm test:unit        # Unit tests — vitest (66 tests)
