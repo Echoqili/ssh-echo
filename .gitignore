@@ -10,7 +10,6 @@ pnpm-debug.log*
 
 # Rust / Tauri
 src-tauri/target/
-src-tauri/Cargo.lock
 src-tauri/gen/
 src-tauri/WixTools/
 src-tauri/.cargo/

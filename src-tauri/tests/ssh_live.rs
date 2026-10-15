@@ -8,6 +8,9 @@ use ssh_echo_lib::config::{AppConfig, ConfigState};
 use ssh_echo_lib::ssh::{self, HostConfig, SshState};
 use tauri::{Listener, Manager};
 
+#[path = "support/live_transfer.rs"]
+mod live_transfer;
+
 fn main() {
     let Ok(host) = std::env::var("SSH_TEST_HOST") else {
         println!("SKIP: set SSH_TEST_HOST, SSH_TEST_USER and SSH_TEST_PASSWORD to run live SSH checks");
@@ -18,12 +21,12 @@ fn main() {
         host,
         port: std::env::var("SSH_TEST_PORT").unwrap_or_else(|_| "22".into()).parse().expect("SSH_TEST_PORT must be a port"),
         user: std::env::var("SSH_TEST_USER").expect("SSH_TEST_USER is required"),
-        auth_method: "password".into(),
-        password: Some(std::env::var("SSH_TEST_PASSWORD").expect("SSH_TEST_PASSWORD is required")),
-        identity_file: None,
-        identity_passphrase: None,
+        auth_method: std::env::var("SSH_TEST_AUTH_METHOD").unwrap_or_else(|_| "password".into()),
+        password: std::env::var("SSH_TEST_PASSWORD").ok(),
+        identity_file: std::env::var("SSH_TEST_IDENTITY_FILE").ok(),
+        identity_passphrase: std::env::var("SSH_TEST_IDENTITY_PASSPHRASE").ok(),
         timeout: 10,
-        proxy_jump: None,
+        proxy_jump: std::env::var("SSH_TEST_PROXY_JUMP").ok(),
         group: None,
         tags: vec![],
     };
@@ -38,13 +41,23 @@ fn main() {
     app.manage(ConfigState::new(app_config));
 
     let runtime = tokio::runtime::Runtime::new().expect("create test runtime");
+    let idle_secs = std::env::var("SSH_TEST_IDLE_SECS").unwrap_or_else(|_| "12".into()).parse::<u64>().expect("SSH_TEST_IDLE_SECS must be seconds");
+    assert!((12..=86400).contains(&idle_secs), "SSH_TEST_IDLE_SECS must be 12..86400");
+    let remote_root = std::env::var("SSH_TEST_REMOTE_DIR").unwrap_or_else(|_| "/tmp".into());
+    assert!(["/tmp", "/dev/shm"].contains(&remote_root.as_str()), "SSH_TEST_REMOTE_DIR must be /tmp or /dev/shm");
+    let sandbox = format!("{remote_root}/ssh-echo-live-{}", uuid::Uuid::new_v4());
     let result = runtime.block_on(async {
-        let check = tokio::time::timeout(Duration::from_secs(45), run(&app, config)).await;
+        let check = tokio::time::timeout(Duration::from_secs(idle_secs + 180), run(&app, config, &sandbox, idle_secs)).await;
+        let cleanup = if let Some(id) = app.state::<SshState>().sessions.list().await.first() {
+            tokio::time::timeout(Duration::from_secs(30), live_transfer::cleanup(&app, id, &sandbox)).await
+                .map_err(|_| "remote sandbox cleanup timed out".to_string()).and_then(|result| result)
+        } else { Ok(()) };
         // Always attempt cleanup, including after a failed assertion or timeout.
         for id in app.state::<SshState>().sessions.list().await {
             let _ = tokio::time::timeout(Duration::from_secs(2), ssh::ssh_disconnect(app.state(), id)).await;
         }
-        check.map_err(|_| "live SSH test exceeded 45 seconds".to_string())?
+        cleanup?;
+        check.map_err(|_| "live SSH test exceeded configured deadline".to_string())?
     });
     if let Err(error) = result {
         eprintln!("FAIL: {error}");
@@ -52,7 +65,7 @@ fn main() {
     }
 }
 
-async fn run(app: &tauri::App, config: HostConfig) -> Result<(), String> {
+async fn run(app: &tauri::App, config: HostConfig, sandbox: &str, idle_secs: u64) -> Result<(), String> {
     let username = config.user.clone();
     let first = ssh::ssh_connect(app.state(), app.state(), config.clone()).await.map_err(|e| e.to_string())?;
     println!("PASS: Tauri ssh_connect authenticated using Rust backend");
@@ -62,11 +75,29 @@ async fn run(app: &tauri::App, config: HostConfig) -> Result<(), String> {
         return Err("ssh_execute did not return the authenticated username".into());
     }
     println!("PASS: Tauri ssh_execute returns real remote output");
-    let second = ssh::ssh_connect(app.state(), app.state(), config).await.map_err(|e| e.to_string())?;
+    if std::env::var("SSH_TEST_AUTH_ONLY").as_deref() == Ok("1") {
+        ssh::ssh_reconnect(app.state(), app.state(), first.clone()).await.map_err(|e| e.to_string())?;
+        let result = ssh::ssh_execute(app.state(), first.clone(), "whoami".into()).await.map_err(|e| e.to_string())?;
+        if result.stdout.trim() != username { return Err("authenticated reconnect identity mismatch".into()); }
+        ssh::ssh_disconnect(app.state(), first).await.map_err(|e| e.to_string())?;
+        println!("PASS: authentication mode reconnect and disconnect");
+        return Ok(());
+    }
+    let second = ssh::ssh_connect(app.state(), app.state(), config.clone()).await.map_err(|e| e.to_string())?;
     if first == second || ssh::ssh_list_sessions(app.state()).await.map_err(|e| e.to_string())?.len() != 2 {
         return Err("parallel sessions did not retain independent IDs".into());
     }
     println!("PASS: same-host sessions have independent backend IDs");
+
+    live_transfer::verify(app, &first, sandbox).await?;
+    let mut concurrent_ids = vec![first.clone(), second.clone()];
+    for _ in 0..2 {
+        concurrent_ids.push(ssh::ssh_connect(app.state(), app.state(), config.clone()).await.map_err(|e| e.to_string())?);
+    }
+    live_transfer::concurrent(app, &concurrent_ids).await?;
+    for id in &concurrent_ids[2..] {
+        ssh::ssh_disconnect(app.state(), id.clone()).await.map_err(|e| e.to_string())?;
+    }
 
     let started = std::time::Instant::now();
     let files = tokio::time::timeout(Duration::from_secs(5), ssh_echo_lib::sftp::sftp_list_dir(app.state(), first.clone(), "/etc".into()))
@@ -84,10 +115,11 @@ async fn run(app: &tauri::App, config: HostConfig) -> Result<(), String> {
     println!("PASS: PTY start, resize, input and Tauri output event");
 
     // A connection timeout limits establishment, not the lifetime of an idle session.
-    tokio::time::sleep(Duration::from_secs(12)).await;
+    println!("INFO: starting {idle_secs}-second idle/stability observation");
+    tokio::time::sleep(Duration::from_secs(idle_secs)).await;
     let result = ssh::ssh_execute(app.state(), first.clone(), "printf idle-alive".into()).await.map_err(|e| e.to_string())?;
     if result.stdout != "idle-alive" { return Err("session did not survive an idle period".into()); }
-    println!("PASS: SSH session survives idle longer than connection timeout");
+    println!("PASS: SSH session survives {idle_secs} seconds idle, longer than connection timeout");
 
     ssh::ssh_reconnect(app.state(), app.state(), first.clone()).await.map_err(|e| e.to_string())?;
     let result = ssh::ssh_execute(app.state(), first.clone(), "printf reconnected".into()).await.map_err(|e| e.to_string())?;

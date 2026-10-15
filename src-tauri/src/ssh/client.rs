@@ -62,6 +62,8 @@ pub struct SshClient {
     reconnect_attempts: u32,
     session_id: Option<String>,
     forward_event_tx: Option<mpsc::UnboundedSender<RemoteForwardEvent>>,
+    policy: HostKeyPolicy,
+    upstream: Vec<SshClient>,
 }
 
 impl SshClient {
@@ -74,6 +76,8 @@ impl SshClient {
             reconnect_attempts: 0,
             session_id: None,
             forward_event_tx: None,
+            policy: HostKeyPolicy::AcceptNew,
+            upstream: Vec::new(),
         }
     }
 
@@ -115,20 +119,6 @@ pub struct ClientHandler {
     policy: HostKeyPolicy,
     session_id: Option<String>,
     forward_event_tx: Option<mpsc::UnboundedSender<RemoteForwardEvent>>,
-}
-
-impl ClientHandler {
-    /// 为下一跳创建（独立 known_hosts）
-    pub fn for_next_hop(config: HostConfig) -> Self {
-        let known_hosts = KnownHosts::load_default().unwrap_or_else(|_| KnownHosts::empty());
-        Self {
-            config,
-            known_hosts: Arc::new(Mutex::new(known_hosts)),
-            policy: HostKeyPolicy::AcceptNew,
-            session_id: None,
-            forward_event_tx: None,
-        }
-    }
 }
 
 impl russh::client::Handler for ClientHandler {
@@ -231,14 +221,58 @@ impl SshClient {
             reconnect_attempts: 0,
             session_id: None,
             forward_event_tx: None,
+            policy: HostKeyPolicy::AcceptNew,
+            upstream: Vec::new(),
         }
     }
 
     /// 使用指定的主机密钥策略
-    pub fn with_policy(self, _policy: HostKeyPolicy) -> Self {
-        // 策略在 connect 时使用
-        // 这里通过 thread_local 传递略复杂，先保留方法
+    pub fn with_policy(mut self, policy: HostKeyPolicy) -> Self {
+        self.policy = policy;
         self
+    }
+
+    /// Connect through explicit hops, retaining every upstream handle for the
+    /// entire target lifetime. Each hop has a bounded establishment deadline.
+    pub async fn connect_with_jumps(&mut self, jumps: &[HostConfig]) -> Result<()> {
+        if jumps.is_empty() { return Err(Error::Ssh("ProxyJump: no jump hosts specified".into())); }
+        let mut upstream: Vec<SshClient> = Vec::with_capacity(jumps.len());
+        for jump in jumps {
+            let mut client = SshClient::new(jump.clone()).with_policy(self.policy.clone());
+            if let Some(previous) = upstream.last() {
+                client.connect_over(previous).await?;
+            } else {
+                client.connect_once().await?;
+            }
+            upstream.push(client);
+        }
+        self.connect_over(upstream.last().unwrap()).await?;
+        self.upstream = upstream;
+        Ok(())
+    }
+
+    async fn connect_over(&mut self, previous: &SshClient) -> Result<()> {
+        let deadline = Duration::from_secs(self.config.timeout.max(1));
+        tokio::time::timeout(deadline, async {
+            let channel = previous.handle().channel_open_direct_tcpip(
+                self.config.host.clone(), self.config.port.into(), "127.0.0.1", 0).await
+                .map_err(|e| Error::Ssh(format!("ProxyJump channel failed: {e}")))?;
+            let config = Arc::new(self.transport_config());
+            let handler = self.handler()?;
+            let handle = russh::client::connect_stream(config, channel.into_stream(), handler).await
+                .map_err(|e| Error::Ssh(format!("ProxyJump handshake failed: {e}")))?;
+            self.authenticate(handle).await
+        }).await.map_err(|_| Error::Ssh("ProxyJump connection/authentication timed out".into()))?
+    }
+
+    fn handler(&self) -> Result<ClientHandler> {
+        // A corrupt/unreadable trust store is an error, never a new TOFU store.
+        let known_hosts = KnownHosts::load_default()?;
+        Ok(ClientHandler {
+            config:self.config.clone(), known_hosts:Arc::new(Mutex::new(known_hosts)),
+            policy:self.policy.clone(), session_id:self.session_id.clone(),
+            forward_event_tx:self.forward_event_tx.clone(),
+        })
     }
 
     /// 计算下一次重连延迟（指数退避）
@@ -255,6 +289,17 @@ impl SshClient {
 
     /// 连接到 SSH 服务器（带自动重连）
     pub async fn connect(&mut self) -> Result<()> {
+        if let Some(specification) = self.config.proxy_jump.as_deref() {
+            let jumps = super::proxy_jump::parse_proxy_jump(specification)?;
+            if !jumps.is_empty() {
+                let jumps: Vec<_> = jumps.into_iter().map(|jump| {
+                    let mut config = jump.to_host_config();
+                    config.timeout = self.config.timeout;
+                    config
+                }).collect();
+                return self.connect_with_jumps(&jumps).await;
+            }
+        }
         loop {
             match self.connect_once().await {
                 Ok(_) => {
@@ -359,23 +404,11 @@ impl SshClient {
         let started = Instant::now();
         let config = Arc::new(self.transport_config());
 
-        // 加载已知主机（TOFU 持久化）
-        let known_hosts = KnownHosts::load_default().unwrap_or_else(|e| {
-            log::warn!("Failed to load known_hosts: {}, starting fresh", e);
-            KnownHosts::empty()
-        });
-
-        let handler = ClientHandler {
-            config: self.config.clone(),
-            known_hosts: Arc::new(Mutex::new(known_hosts)),
-            policy: HostKeyPolicy::AcceptNew, // 默认 TOFU
-            session_id: self.session_id.clone(),
-            forward_event_tx: self.forward_event_tx.clone(),
-        };
+        let handler = self.handler()?;
 
         let addr = format!("{}:{}", self.config.host, self.config.port);
         log::debug!("[{}] starting TCP/SSH handshake to {}", self.config.host, addr);
-        let mut handle = russh::client::connect(config, addr, handler).await.map_err(|e| {
+        let handle = russh::client::connect(config, (self.config.host.as_str(), self.config.port), handler).await.map_err(|e| {
             log::error!(
                 "[{}] SSH handshake failed after {}ms: {}",
                 self.config.host,
@@ -390,6 +423,11 @@ impl SshClient {
             started.elapsed().as_millis()
         );
 
+        self.authenticate(handle).await
+    }
+
+    async fn authenticate(&mut self, mut handle: Handle<ClientHandler>) -> Result<()> {
+        let started = Instant::now();
         log::info!(
             "[{}] authenticating user '{}' via {}",
             self.config.host,
@@ -423,7 +461,8 @@ impl SshClient {
                     self.config.host, key_path
                 );
                 let key = load_private_key(key_path, self.config.identity_passphrase.as_deref())?;
-                let key_with_alg = PrivateKeyWithHashAlg::new(Arc::new(key), None);
+                let hash_alg = handle.best_supported_rsa_hash().await?.flatten();
+                let key_with_alg = PrivateKeyWithHashAlg::new(Arc::new(key), hash_alg);
                 handle
                     .authenticate_publickey(&self.config.user, key_with_alg)
                     .await
@@ -568,10 +607,17 @@ impl SshClient {
 
     /// 断开连接
     pub async fn disconnect(&mut self) -> Result<()> {
-        if let Some(handle) = self.handle.take() {
-            handle.disconnect(Disconnect::ByApplication, "Client disconnecting", "en").await?;
+        let result = if let Some(handle) = self.handle.take() {
+            handle.disconnect(Disconnect::ByApplication, "Client disconnecting", "en").await.map_err(Error::from)
+        } else { Ok(()) };
+        // Close target first, then intermediate transports from nearest to farthest.
+        for upstream in self.upstream.iter_mut().rev() {
+            if let Some(handle) = upstream.handle.take() {
+                let _ = handle.disconnect(Disconnect::ByApplication, "Jump disconnecting", "en").await;
+            }
         }
-        Ok(())
+        self.upstream.clear();
+        result
     }
 
     /// 获取配置
@@ -591,6 +637,90 @@ impl SshClient {
 #[cfg(test)]
 mod live_transport_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn explicit_strict_policy_rejects_unknown_loopback_host() {
+        struct Server;
+        impl russh::server::Handler for Server {
+            type Error = russh::Error;
+            async fn auth_password(&mut self, _: &str, _: &str) -> std::result::Result<russh::server::Auth, Self::Error> {
+                Ok(russh::server::Auth::Accept)
+            }
+        }
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let mut config = russh::server::Config::default();
+        config.keys.push(russh::keys::PrivateKey::random(&mut rand::rngs::OsRng, russh::keys::Algorithm::Ed25519).unwrap());
+        let task = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            if let Ok(session) = russh::server::run_stream(Arc::new(config), stream, Server).await { let _ = session.await; }
+        });
+        let host: HostConfig = serde_json::from_value(serde_json::json!({
+            "name":"strict", "host":"127.0.0.1", "port":port, "user":"test", "timeout":2
+        })).unwrap();
+        let mut client = SshClient::new(host).with_policy(HostKeyPolicy::Strict);
+        let result = client.connect().await;
+        if result.is_ok() { client.disconnect().await.unwrap(); }
+        task.abort();
+        assert!(result.is_err(), "explicit strict policy must refuse an untrusted host");
+    }
+
+    #[tokio::test]
+    async fn two_jump_transports_survive_idle_and_close_with_target() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        #[derive(Clone)]
+        struct Server(Arc<AtomicUsize>);
+        impl russh::server::Handler for Server {
+            type Error = russh::Error;
+            async fn auth_password(&mut self, _: &str, _: &str) -> std::result::Result<russh::server::Auth, Self::Error> {
+                Ok(russh::server::Auth::Accept)
+            }
+            async fn channel_open_session(&mut self, _: Channel<russh::server::Msg>, _: &mut russh::server::Session) -> std::result::Result<bool, Self::Error> { Ok(true) }
+            async fn channel_open_direct_tcpip(&mut self, channel: Channel<russh::server::Msg>, host: &str, port: u32, _: &str, _: u32, _: &mut russh::server::Session) -> std::result::Result<bool, Self::Error> {
+                assert!(host.ends_with(".invalid"), "test must reach the destination through the forwarding channel");
+                let socket = tokio::net::TcpStream::connect(("127.0.0.1", port as u16)).await.unwrap();
+                self.0.fetch_add(1, Ordering::SeqCst);
+                tokio::spawn(async move {
+                    let mut socket = socket;
+                    let mut stream = channel.into_stream();
+                    let _ = tokio::io::copy_bidirectional(&mut stream, &mut socket).await;
+                });
+                Ok(true)
+            }
+        }
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let routes = Arc::new(AtomicUsize::new(0));
+        let mut config = russh::server::Config::default();
+        config.keys.push(russh::keys::PrivateKey::random(&mut rand::rngs::OsRng, russh::keys::Algorithm::Ed25519).unwrap());
+        let config = Arc::new(config);
+        let server = Server(routes.clone());
+        let server_task = tokio::spawn(async move {
+            let mut tasks = tokio::task::JoinSet::new();
+            loop {
+                let (stream, _) = listener.accept().await.unwrap();
+                let config = config.clone(); let handler = server.clone();
+                tasks.spawn(async move { if let Ok(session) = russh::server::run_stream(config, stream, handler).await { let _ = session.await; } });
+            }
+        });
+        let first: HostConfig = serde_json::from_value(serde_json::json!({
+            "name":"loopback", "host":"127.0.0.1", "port":port,"user":"test", "timeout":1
+        })).unwrap();
+        let mut second = first.clone(); second.host = "hop.invalid".into();
+        let mut target = first.clone(); target.host = "target.invalid".into();
+        let mut client = SshClient::new(target).with_policy(HostKeyPolicy::NoVerify);
+        client.connect_with_jumps(&[first, second]).await.unwrap();
+        assert_eq!(client.upstream.len(), 2);
+        assert_eq!(routes.load(Ordering::SeqCst), 2);
+        tokio::time::sleep(Duration::from_millis(1300)).await;
+        assert!(!client.is_closed());
+        let channel = client.open_channel().await.unwrap();
+        channel.close().await.unwrap();
+        client.disconnect().await.unwrap();
+        assert!(client.upstream.is_empty());
+        assert!(client.is_closed());
+        server_task.abort();
+    }
 
     #[tokio::test]
     async fn idle_connection_outlives_establishment_timeout() {

@@ -1,6 +1,6 @@
 [package]
 name = "ssh-echo"
-version = "1.1.5"
+version = "1.1.6"
 description = "Lightweight, secure, zero-dependency cross-platform SSH desktop client"
 authors = ["Echoqili <1985694657@qq.com>"]
 edition = "2021"
@@ -74,7 +74,6 @@ aes-gcm = "0.10"
 rand = "0.8"
 zeroize = { version = "1.8", features = ["derive"] }
 # 系统 keyring - 仅在启用系统凭据存储时编译（体积优化）
-keyring = { version = "3.6", optional = true }
 
 # 错误处理
 thiserror = "1.0"
@@ -103,6 +102,16 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 
 # SSH 配置解析
 nom = "7.1"
+
+# keyring 3 has no native backend by default; configure each OS explicitly.
+[target.'cfg(windows)'.dependencies]
+keyring = { version = "3.6", optional = true, features = ["windows-native"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3.6", optional = true, features = ["apple-native"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3.6", optional = true, features = ["linux-native-sync-persistent", "crypto-rust"] }
 
 [features]
 default = ["custom-protocol", "keyring", "db-mysql", "db-postgres", "db-redis", "db-mongodb", "db-influxdb"]

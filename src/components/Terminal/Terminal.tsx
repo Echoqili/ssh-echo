@@ -1,4 +1,4 @@
-import { useEffect, useRef, useCallback } from "react";
+import { useEffect, useRef } from "react";
 import { Terminal as XTerm } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
@@ -56,13 +56,12 @@ export function Terminal({
   const containerRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<XTerm | null>(null);
   const fitAddonRef = useRef<FitAddon | null>(null);
+  const inputWriterRef = useRef<((data: string) => void) | null>(null);
   const commandBuffer = useRef<string>("");
   const cursorPos = useRef<number>(0); // 光标相对位置
   const ghostVisible = useRef<boolean>(false);
-  const shellStarted = useRef<boolean>(false);
   const historyIndex = useRef<number>(0); // 历史导航当前索引（history.length 表示正在编辑当前行）
   const draftCommand = useRef<string>(""); // 按 ↑ 前用户正在输入的行
-  const unlistenRef = useRef<UnlistenFn | null>(null);
   const { theme, terminalTheme } = useThemeStore();
   const { searchHistory } = useCommandStore();
 
@@ -70,36 +69,12 @@ export function Terminal({
   const themeRef = useRef({ theme, terminalTheme });
   themeRef.current = { theme, terminalTheme };
 
-  // 启动 PTY Shell
-  const startShell = useCallback(
-    async (term: XTerm, fitAddon: FitAddon) => {
-      if (shellStarted.current) return;
-
-      try {
-        const dims = fitAddon.proposeDimensions();
-        if (dims) {
-          await sshApi.startShell(sessionId, dims.cols, dims.rows);
-          shellStarted.current = true;
-
-          // 监听 SSH 输出事件
-          const unlisten = await listen<{ sessionId: string; data: string }>(
-            "ssh://output",
-            (event) => {
-              if (event.payload.sessionId === sessionId) {
-                term.write(event.payload.data);
-              }
-            },
-          );
-          unlistenRef.current = unlisten;
-        }
-      } catch (err) {
-        const errorMsg = extractErrorMessage(err);
-        console.error("Failed to start shell:", err);
-        term.writeln(`\x1b[1;31mError: Failed to start shell - ${errorMsg}\x1b[0m`);
-      }
-    },
-    [sessionId],
-  );
+  const callbacksRef = useRef({
+    onCommand,
+    onInputWriterChange,
+    searchHistory,
+  });
+  callbacksRef.current = { onCommand, onInputWriterChange, searchHistory };
 
   // 初始化终端
   useEffect(() => {
@@ -149,7 +124,9 @@ export function Terminal({
     term.writeln("\x1b[1;36m  ___) |  _  | |_| | |__| |_| |___) |\x1b[0m");
     term.writeln("\x1b[1;36m |____/|_| |_|\\____|_____\\___/|____/ \x1b[0m");
     term.writeln("");
-    term.writeln(`\x1b[90m  Lightweight SSH Desktop Client  v${import.meta.env.VITE_APP_VERSION}\x1b[0m`);
+    term.writeln(
+      `\x1b[90m  Lightweight SSH Desktop Client  v${import.meta.env.VITE_APP_VERSION}\x1b[0m`,
+    );
     term.writeln(
       "\x1b[90m  Zero OpenSSL · Zero Telemetry · MIT License\x1b[0m",
     );
@@ -157,14 +134,52 @@ export function Terminal({
     term.writeln("\x1b[90m  ⌨  快捷键：Tab 补全 · ↑↓ 历史 · → 接受提示\x1b[0m");
     term.writeln("");
 
-    // 启动真实 SSH Shell
-    startShell(term, fitAddon);
+    // The listener and readiness belong to this exact terminal, including late promises.
+    let disposed = false;
+    let shellStarted = false;
+    let unlisten: UnlistenFn | undefined;
+    commandBuffer.current = "";
+    cursorPos.current = 0;
+    ghostVisible.current = false;
+    const startShell = async () => {
+      try {
+        const cleanup = await listen<{ sessionId: string; data: string }>(
+          "ssh://output",
+          (event) => {
+            if (!disposed && event.payload.sessionId === sessionId) {
+              term.write(event.payload.data);
+            }
+          },
+        );
+        if (disposed) {
+          cleanup();
+          return;
+        }
+        unlisten = cleanup;
+        // Hidden tabs may not have measurable cells yet. ResizeObserver fits
+        // the PTY when revealed; initialization must still keep input usable.
+        const proposed = fitAddon.proposeDimensions();
+        const dims = proposed && proposed.cols > 0 && proposed.rows > 0
+          ? proposed : { cols: 80, rows: 24 };
+        await sshApi.startShell(sessionId, dims.cols, dims.rows);
+        if (!disposed) shellStarted = true;
+      } catch (err) {
+        if (disposed) return;
+        unlisten?.();
+        unlisten = undefined;
+        console.error("Failed to start shell:", err);
+        term.writeln(
+          `\x1b[1;31mError: Failed to start shell - ${extractErrorMessage(err)}\x1b[0m`,
+        );
+      }
+    };
+    void startShell();
 
     // ====== 内联 ghost-text 提示 ======
 
     // 清除当前提示
     const sendToShell = (data: string) => {
-      if (shellStarted.current) {
+      if (!disposed && shellStarted) {
         sshApi.writeShell(sessionId, data).catch(console.error);
       }
     };
@@ -188,7 +203,10 @@ export function Terminal({
       clearGhost();
       if (commandBuffer.current.length === 0) return;
 
-      const suggestions = searchHistory(commandBuffer.current, 1);
+      const suggestions = callbacksRef.current.searchHistory(
+        commandBuffer.current,
+        1,
+      );
       const sug = suggestions[0];
       if (!sug) return;
       if (sug.text === commandBuffer.current) return;
@@ -203,7 +221,10 @@ export function Terminal({
     // 接受提示（补全到命令）
     const acceptGhost = (): boolean => {
       if (!ghostVisible.current) return false;
-      const suggestions = searchHistory(commandBuffer.current, 1);
+      const suggestions = callbacksRef.current.searchHistory(
+        commandBuffer.current,
+        1,
+      );
       const sug = suggestions[0];
       if (!sug) return false;
 
@@ -251,12 +272,13 @@ export function Terminal({
       if (next === historyIndex.current) return;
 
       historyIndex.current = next;
-      const newCmd = next === hist.length ? draftCommand.current : hist[next].text;
+      const newCmd =
+        next === hist.length ? draftCommand.current : hist[next].text;
       replaceShellLine(newCmd);
     };
 
     const insertInput = (data: string) => {
-      if (!data) return;
+      if (disposed || !data) return;
       resetHistoryNav();
       clearGhost();
       sendToShell(data);
@@ -271,9 +293,12 @@ export function Terminal({
     // 监听窗口大小
     const resizeObserver = new ResizeObserver(() => {
       try {
+        // Hidden tabs keep their PTY and scrollback; do not resize them to zero.
+        const bounds = containerRef.current?.getBoundingClientRect();
+        if (!bounds || bounds.width <= 0 || bounds.height <= 0) return;
         fitAddon.fit();
         // 调整 SSH Shell 大小
-        if (shellStarted.current) {
+        if (!disposed && shellStarted) {
           const dims = fitAddon.proposeDimensions();
           if (dims) {
             sshApi
@@ -295,8 +320,8 @@ export function Terminal({
         clearGhost();
         sendToShell(data);
         const cmd = commandBuffer.current.trim();
-        if (cmd && onCommand) {
-          onCommand(cmd);
+        if (cmd) {
+          callbacksRef.current.onCommand?.(cmd);
         }
         commandBuffer.current = "";
         cursorPos.current = 0;
@@ -347,24 +372,25 @@ export function Terminal({
     });
 
     // 订阅后端输出（兼容旧模式）
-    onInputWriterChange?.(sessionId, insertInput);
+    inputWriterRef.current = insertInput;
 
     return () => {
-      onInputWriterChange?.(sessionId, null);
+      disposed = true;
+      inputWriterRef.current = null;
       resizeObserver.disconnect();
       dataHandler.dispose();
-      unlistenRef.current?.();
+      unlisten?.();
       term.dispose();
       termRef.current = null;
-      shellStarted.current = false;
+      fitAddonRef.current = null;
     };
-  }, [
-    sessionId,
-    onCommand,
-    onInputWriterChange,
-    searchHistory,
-    startShell,
-  ]);
+  }, [sessionId]);
+
+  // Parent subscriptions can change without replacing the terminal or PTY.
+  useEffect(() => {
+    onInputWriterChange?.(sessionId, inputWriterRef.current);
+    return () => onInputWriterChange?.(sessionId, null);
+  }, [sessionId, onInputWriterChange]);
 
   // 主题切换时实时更新配色（不重建终端，保留 SSH 会话）
   useEffect(() => {

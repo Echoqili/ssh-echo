@@ -363,7 +363,18 @@
     "dirTreeEmpty": "No subdirectories",
     "dirTreeExpand": "Expand",
     "dirTreeCollapse": "Collapse",
-    "dirTreeError": "Failed to load"
+    "dirTreeError": "Failed to load",
+    "confirmResume": "Resume the existing partial file \"{{name}}\"? Its entire prefix will be verified first. Cancel to keep it unchanged.",
+    "confirmOverwrite": "Replace the existing file \"{{name}}\"?",
+    "sourceChanged": "The source changed. Restart the transfer.",
+    "shortWrite": "The destination did not confirm the complete write.",
+    "destinationDirectory": "The destination is a directory.",
+    "transferFailed": "Transfer failed for {{name}}: {{error}}",
+    "cancelTransfer": "Cancel transfer (keep partial file)",
+    "partialPreserved": "The partial file is preserved.",
+    "cancelled": "Cancelled",
+    "pausing": "Pausing…",
+    "cancelling": "Cancelling…"
   },
   "database": {
     "title": "Database Manager",

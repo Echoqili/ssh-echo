@@ -39,7 +39,7 @@ export function UpdaterPanel() {
       try {
         setCurrent(await getVersion());
       } catch {
-        setCurrent("1.1.5");
+        setCurrent(import.meta.env.VITE_APP_VERSION || "unknown");
       }
     })();
   }, []);

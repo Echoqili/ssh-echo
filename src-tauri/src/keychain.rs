@@ -65,18 +65,43 @@ pub fn keychain_delete_master_password() -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
+    struct IsolatedCredential {
+        service: String,
+        account: String,
+    }
+    impl IsolatedCredential {
+        fn entry(&self) -> keyring::Entry {
+            keyring::Entry::new(&self.service, &self.account).expect("create isolated keychain entry")
+        }
+    }
+    impl Drop for IsolatedCredential {
+        fn drop(&mut self) {
+            match self.entry().delete_credential() {
+                Ok(()) | Err(keyring::Error::NoEntry) => {},
+                Err(error) => {
+                    if std::thread::panicking() {
+                        eprintln!("isolated credential cleanup failed: {error}");
+                    } else {
+                        panic!("isolated credential cleanup failed: {error}");
+                    }
+                }
+            }
+        }
+    }
     #[test]
-    #[ignore = "requires system keychain availability"]
+    #[ignore = "requires native system keychain availability; uses an isolated UUID service and account"]
     fn keychain_roundtrip() {
-        // 注意：此测试依赖当前系统的钥匙串可用性；CI 中可能失败。
-        let password = "test-master-password-123";
-        keychain_set_master_password(password.into()).ok();
-        let got = keychain_get_master_password().ok().flatten();
-        assert_eq!(got.as_deref(), Some(password));
-        keychain_delete_master_password().ok();
-        let has = keychain_has_master_password().unwrap_or(false);
-        assert!(!has);
+        let id = uuid::Uuid::new_v4();
+        let credential = IsolatedCredential {
+            service: format!("ssh-echo-test-{id}"),
+            account: format!("test-account-{id}"),
+        };
+        assert!(matches!(credential.entry().get_password(), Err(keyring::Error::NoEntry)));
+        let password = format!("test-secret-{id}");
+        credential.entry().set_password(&password).expect("write isolated native credential");
+        // Reopen the entry to prove native persistence, rather than per-entry mock storage.
+        assert_eq!(credential.entry().get_password().expect("read isolated native credential"), password);
+        credential.entry().delete_credential().expect("delete isolated native credential");
+        assert!(matches!(credential.entry().get_password(), Err(keyring::Error::NoEntry)));
     }
 }

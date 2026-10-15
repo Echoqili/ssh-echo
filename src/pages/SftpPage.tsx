@@ -8,7 +8,7 @@ import {
 } from "react";
 import Editor from "@monaco-editor/react";
 import { save } from "@tauri-apps/plugin-dialog";
-import { writeFile, stat } from "@tauri-apps/plugin-fs";
+import { exists, open, SeekMode, writeFile, stat } from "@tauri-apps/plugin-fs";
 import {
   ArrowLeft,
   ChevronRight,
@@ -35,12 +35,11 @@ import { useTranslation } from "react-i18next";
 import { sftpApi, type SftpFileEntry } from "@/lib/tauri";
 import { useSessionStore } from "@/stores/sessionStore";
 import { cn, formatBytes } from "@/lib/utils";
+import { executeTransfer, TransferExecutions, type TransferIO } from "@/lib/sftpTransfer";
 import { DirTree } from "@/components/Sftp/DirTree";
 
 const MAX_EDIT_SIZE = 1024 * 1024;
 const PERMISSIONS_REGEX = /^[0-7]{3}$/;
-// P2-2：分块大小（256KB）。过小会产生大量 invoke 调用，过大会导致 UI 卡顿。
-const SFTP_CHUNK_SIZE = 256 * 1024;
 
 const joinRemotePath = (base: string, name: string) =>
   base === "/" ? `/${name}` : `${base}/${name}`;
@@ -56,7 +55,8 @@ interface TransferTask {
   lastTransferred: number;
   lastTs: number;
   speed: number;
-  status: "running" | "paused" | "done" | "failed";
+  status: "running" | "pausing" | "paused" | "cancelling" | "cancelled" | "done" | "failed";
+  sourceModified?: number;
   error?: string;
   resumeFrom?: number;
   /** 上传时：File 对象；下载时：本地目标路径 */
@@ -80,7 +80,18 @@ export function SftpPage() {
   // P2-2：移除旧的 bool transferring，改用 Map 跟踪多个任务
   const [tasks, setTasks] = useState<Map<string, TransferTask>>(new Map());
   /** P3-C：中止 signal（chunk 之间轮询，触发 pause 时优雅退出） */
-  const abortRef = useRef<Map<string, AbortController>>(new Map());
+  const executions = useRef(new TransferExecutions());
+  const mounted = useRef(true);
+  const generation = useRef(0);
+  const cancelRequested = useRef(new Set<string>());
+
+  useEffect(() => {
+    mounted.current = true;
+    generation.current += 1;
+    setTasks(new Map());
+    const owned = executions.current;
+    return () => { mounted.current = false; generation.current += 1; owned.abortAll(); };
+  }, [sessionId]);
   const [dragOver, setDragOver] = useState(false);
   const [editorEntry, setEditorEntry] = useState<SftpFileEntry | null>(null);
   const [editorContent, setEditorContent] = useState("");
@@ -91,13 +102,14 @@ export function SftpPage() {
 
   // 任何任务处于 running 时都视为"传输中"（用于禁用上传/下载按钮）
   const transferring = useMemo(
-    () => Array.from(tasks.values()).some((t) => t.status === "running"),
+    () => Array.from(tasks.values()).some((t) => ["running", "pausing", "cancelling"].includes(t.status)),
     [tasks],
   );
 
   /** 更新某个任务的进度。用函数式更新避免 closure 陷阱 */
   const updateTask = useCallback(
     (id: string, patch: Partial<TransferTask> | ((prev: TransferTask) => TransferTask)) => {
+      if (!mounted.current) return;
       setTasks((prev) => {
         const next = new Map(prev);
         const cur = next.get(id);
@@ -119,54 +131,23 @@ export function SftpPage() {
   }, []);
 
   const removeTask = useCallback((id: string) => {
-    abortRef.current.get(id)?.abort();
-    abortRef.current.delete(id);
+    if (executions.current.abort(id)) {
+      cancelRequested.current.add(id);
+      updateTask(id, { status: "cancelling", speed: 0 });
+      return;
+    }
     setTasks((prev) => {
       const next = new Map(prev);
-      next.delete(id);
+      const task = next.get(id);
+      if (task?.status === "paused") next.set(id, { ...task, status: "cancelled", speed: 0 });
+      else next.delete(id);
       return next;
     });
-  }, []);
-
-  /** P3-C：暂停任务（标记状态，下次 chunk 循环检查后退出） */
-  const pauseTask = useCallback((id: string) => {
-    abortRef.current.get(id)?.abort();
-    abortRef.current.delete(id);
-    updateTask(id, { status: "paused", speed: 0 });
   }, [updateTask]);
 
-  /** P3-C：续传任务（根据任务 kind 从 transferred 重新启动） */
-  const resumeTask = useCallback(
-    async (id: string) => {
-      const task = tasks.get(id);
-      if (!task || task.status !== "paused") return;
-
-      if (task.kind === "upload" && task.localFile instanceof File) {
-        const file = task.localFile;
-        const remotePath = task.remotePath ?? joinRemotePath(path, task.name);
-        updateTask(id, { status: "running", speed: 0 });
-        const controller = new AbortController();
-        abortRef.current.set(id, controller);
-        void runUpload(task.id, file, remotePath, controller.signal, task.transferred);
-      } else if (task.kind === "download" && typeof task.localFile === "string") {
-        updateTask(id, { status: "running", speed: 0 });
-        const controller = new AbortController();
-        abortRef.current.set(id, controller);
-        void runDownload(
-          task.id,
-          task.remoteSrcPath ?? joinRemotePath(path, task.name),
-          task.localFile,
-          controller.signal,
-          task.total,
-          task.transferred,
-        );
-      }
-    },
-    // runDownload/runUpload 在本组件靠后声明（见 ~310/~367 行），加入依赖数组会触发 TS "used before declaration"；
-    // 二者均为稳定 useCallback，闭包体内已正确引用，故显式关闭该 exhaustive-deps 校验。
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [path, tasks, updateTask],
-  );
+  const pauseTask = useCallback((id: string) => {
+    if (executions.current.abort(id)) updateTask(id, { status: "pausing", speed: 0 });
+  }, [updateTask]);
 
   const loadDir = useCallback(
     async (targetPath: string) => {
@@ -307,167 +288,72 @@ export function SftpPage() {
     }
   };
 
-  // ============ P3-C 断点续传核心：可复用的分块上传/下载 runner ============
-
-  /** 分块上传（支持 abort + startOffset 续传） */
-  const runUpload = useCallback(
-    async (
-      taskId: string,
-      file: File,
-      remotePath: string,
-      signal: AbortSignal,
-      startOffset: number,
-    ) => {
-      try {
-        let offset = startOffset;
-        let lastTs = Date.now();
-        let lastTransferred = offset;
-        while (offset < file.size && !signal.aborted) {
-          const chunkEnd = Math.min(offset + SFTP_CHUNK_SIZE, file.size);
-          const slice = file.slice(offset, chunkEnd);
-          const bytes = new Uint8Array(await slice.arrayBuffer());
-          const mode: "overwrite" | "append" = offset === 0 ? "overwrite" : "append";
-          await sftpApi.writeRange(
-            sessionId ?? "",
-            remotePath,
-            offset,
-            mode,
-            Array.from(bytes),
-          );
-          offset = chunkEnd;
+  const runTask = useCallback(async (task: TransferTask, startOffset: number) => {
+    if (!sessionId) return;
+    const controller = executions.current.begin(task.id);
+    if (!controller) return;
+    const epoch = generation.current;
+    const isCurrent = () => mounted.current && generation.current === epoch;
+    const patchTask = (patch: Partial<TransferTask>) => { if (isCurrent()) updateTask(task.id, patch); };
+    cancelRequested.current.delete(task.id);
+    patchTask({ status: "running", speed: 0, error: undefined });
+    const remote = task.kind === "upload" ? task.remotePath! : task.remoteSrcPath!;
+    const local = task.localFile!;
+    const readRemote = async (offset: number, length: number) =>
+      new Uint8Array(await sftpApi.readRange(sessionId, remote, offset, length));
+    const io: TransferIO = task.kind === "upload" && local instanceof File ? {
+      sourceSize: async () => local.size,
+      destinationSize: async () => (await sftpApi.stat(sessionId, remote))?.size ?? -1,
+      read: async (offset, length) => new Uint8Array(await local.slice(offset, offset + length).arrayBuffer()),
+      readDestination: readRemote,
+      write: async (offset, bytes, truncate) => {
+        const written = await sftpApi.writeRange(sessionId, remote, offset, truncate ? "overwrite" : "append", Array.from(bytes));
+        if (written !== bytes.length) throw new Error(t("sftp.shortWrite"));
+      },
+    } : {
+      sourceSize: async () => {
+        const meta = await sftpApi.stat(sessionId, remote);
+        if (!meta || (task.sourceModified !== undefined && meta.modified !== task.sourceModified)) {
+          throw new Error(t("sftp.sourceChanged"));
+        }
+        return meta.size;
+      },
+      destinationSize: async () => (await stat(local as string)).size,
+      read: readRemote,
+      readDestination: (offset, length) => readLocalRange(local as string, offset, length),
+      write: async (_offset, bytes, truncate) => writeFile(local as string, bytes, { append: !truncate }),
+    };
+    let lastTs = Date.now();
+    let lastOffset = startOffset;
+    try {
+      const result = await executeTransfer({ io, total: task.total, startOffset, signal: controller.signal,
+        onProgress: (offset) => {
           const now = Date.now();
-          const dt = Math.max(1, now - lastTs);
-          const speed = Math.round(((offset - lastTransferred) * 1000) / dt);
-          updateTask(taskId, (p) => ({
-            ...p,
-            transferred: offset,
-            speed,
-            lastTs: now,
-            lastTransferred: offset,
-          }));
+          const speed = Math.round((offset - lastOffset) * 1000 / Math.max(1, now - lastTs));
+          patchTask({ transferred: offset, speed, lastTs: now, lastTransferred: offset });
           lastTs = now;
-          lastTransferred = offset;
-        }
-        if (signal.aborted) return; // 被暂停或中止，不更新 success
-        updateTask(taskId, (p) => ({ ...p, transferred: file.size, status: "done", speed: 0 }));
-        void loadDir(path);
-        toast.success(t("sftp.uploaded", { count: 1 }));
-      } catch (err) {
-        updateTask(taskId, (p) => ({
-          ...p,
-          status: "failed",
-          error: String(err),
-        }));
-        toast.error(t("sftp.uploadFailed", { name: file.name, error: String(err) }));
-      } finally {
-        abortRef.current.delete(taskId);
+          lastOffset = offset;
+        },
+      });
+      patchTask({ transferred: result.offset, speed: 0,
+        status: result.completed ? "done" : cancelRequested.current.has(task.id) ? "cancelled" : "paused" });
+      if (result.completed && isCurrent()) {
+        if (task.kind === "upload") void loadDir(path);
+        toast.success(task.kind === "upload" ? t("sftp.uploaded", { count: 1 }) : t("sftp.downloaded", { name: task.name }));
       }
-    },
-    [sessionId, path, t, updateTask, loadDir],
-  );
+    } catch (error) {
+      patchTask({ status: "failed", speed: 0, error: String(error) });
+      if (isCurrent()) toast.error(t("sftp.transferFailed", { name: task.name, error: String(error) }));
+    } finally {
+      executions.current.finish(task.id, controller);
+      cancelRequested.current.delete(task.id);
+    }
+  }, [sessionId, updateTask, t, loadDir, path]);
 
-  /** 分块下载（支持 abort + startOffset 续传 + 追加写入本地） */
-  const runDownload = useCallback(
-    async (
-      taskId: string,
-      remoteSrcPath: string,
-      localTargetPath: string,
-      signal: AbortSignal,
-      totalHint: number,
-      startOffset: number,
-    ) => {
-      try {
-        const actualTotal = totalHint > 0 ? totalHint : (await sftpApi.stat(sessionId ?? "", remoteSrcPath))?.size ?? 0;
-        if (actualTotal > 0) {
-          updateTask(taskId, (p) => ({ ...p, total: actualTotal }));
-        }
-        let offset = startOffset;
-        let lastTs = Date.now();
-        let lastTransferred = offset;
-        while (actualTotal === 0 || offset < actualTotal) {
-          if (signal.aborted) return;
-          const remain = actualTotal === 0 ? SFTP_CHUNK_SIZE : actualTotal - offset;
-          const length = Math.min(SFTP_CHUNK_SIZE, Number(remain));
-          const chunk = await sftpApi.readRange(sessionId ?? "", remoteSrcPath, offset, length);
-          if (!chunk || chunk.length === 0) break; // EOF
-          // append 写本地：如果 offset=0 走覆盖，否则 append
-          // tauri-plugin-fs 没有原生 append 选项，用：先读全量再合并？不——改用追加写：通过 appendBinary（plugin-fs 的追加能力）
-          // 注意：writeFile 默认覆盖。策略：如果 offset===0 直接写；否则读取已有文件 + merge 再写，影响性能。
-          // 改用一个更优策略：我们在开始 runDownload 时，若 offset===0 直接一次性覆盖；当有续传时，这里采用"读-合并-写"。
-          // 为了性能，下面用一种折中：分块到临时数组里。续传场景（offset>0）时先读已写入部分再合并。
-          if (offset === 0 && actualTotal <= SFTP_CHUNK_SIZE * 4) {
-            // 简单 case：小内容分块（<=1MB），攒到最后一起写
-            const chunks: Uint8Array[] = [];
-            chunks.push(new Uint8Array(chunk));
-            offset += chunk.length;
-            while (actualTotal === 0 || offset < actualTotal) {
-              if (signal.aborted) return;
-              const r2 = actualTotal === 0 ? SFTP_CHUNK_SIZE : actualTotal - offset;
-              const l2 = Math.min(SFTP_CHUNK_SIZE, Number(r2));
-              const c2 = await sftpApi.readRange(sessionId ?? "", remoteSrcPath, offset, l2);
-              if (!c2 || c2.length === 0) break;
-              chunks.push(new Uint8Array(c2));
-              offset += c2.length;
-              const now = Date.now();
-              const dt = Math.max(1, now - lastTs);
-              const speed = Math.round(((offset - lastTransferred) * 1000) / dt);
-              updateTask(taskId, (p) => ({
-                ...p,
-                transferred: offset,
-                total: actualTotal === 0 ? offset : actualTotal,
-                speed,
-                lastTs: now,
-                lastTransferred: offset,
-              }));
-              lastTs = now;
-              lastTransferred = offset;
-              if (c2.length < l2) break;
-            }
-            const merged = new Uint8Array(offset);
-            let p = 0;
-            for (const c of chunks) { merged.set(c, p); p += c.length; }
-            await writeFile(localTargetPath, merged);
-          } else {
-            // 大文件/续传：逐个 chunk 追加写 —— 用 plugin-fs 的追加能力（options.append）
-            // tauri-plugin-fs v2 writeFile 支持 options: { append: true }。
-            if (offset === 0) {
-              await writeFile(localTargetPath, new Uint8Array(chunk));
-            } else {
-              await writeFile(localTargetPath, new Uint8Array(chunk), { append: true });
-            }
-            offset += chunk.length;
-            const now = Date.now();
-            const dt = Math.max(1, now - lastTs);
-            const speed = Math.round(((offset - lastTransferred) * 1000) / dt);
-            updateTask(taskId, (p) => ({
-              ...p,
-              transferred: offset,
-              total: actualTotal === 0 ? offset : actualTotal,
-              speed,
-              lastTs: now,
-              lastTransferred: offset,
-            }));
-            lastTs = now;
-            lastTransferred = offset;
-            if (chunk.length < length) break;
-          }
-        }
-        if (signal.aborted) return;
-        updateTask(taskId, (p) => ({ ...p, transferred: actualTotal > 0 ? actualTotal : p.transferred, status: "done", speed: 0 }));
-        toast.success(t("sftp.downloaded", { name: taskId }));
-      } catch (err) {
-        updateTask(taskId, (p) => ({
-          ...p,
-          status: "failed",
-          error: String(err),
-        }));
-        toast.error(t("sftp.downloadFailed", { name: taskId, error: String(err) }));
-      } finally {
-        abortRef.current.delete(taskId);
-      }
-    },
-    [sessionId, t, updateTask],
-  );
+  const resumeTask = useCallback((id: string) => {
+    const task = tasks.get(id);
+    if (task?.status === "paused") void runTask(task, task.transferred);
+  }, [tasks, runTask]);
 
   const handleUpload = () => {
     fileInputRef.current?.click();
@@ -475,21 +361,29 @@ export function SftpPage() {
 
   const uploadFiles = async (files: FileList | null) => {
     if (!sessionId || !files || files.length === 0) return;
+    const epoch = generation.current;
+    const isCurrent = () => mounted.current && generation.current === epoch;
 
     const fileList = Array.from(files);
     for (const file of fileList) {
+      if (!isCurrent()) return;
       const taskId = crypto.randomUUID();
       const remotePath = joinRemotePath(path, file.name);
       let resumeFrom = 0;
       try {
         const existing = await sftpApi.stat(sessionId, remotePath);
-        if (existing && !existing.isDir && existing.size < file.size && existing.size > 0) {
-          resumeFrom = existing.size;
-          toast.message(t("sftp.resumeUpload", { name: file.name, size: formatBytes(existing.size) }));
+        if (!isCurrent()) return;
+        if (existing) {
+          if (existing.isDir) throw new Error(t("sftp.destinationDirectory"));
+          if (existing.size > 0 && existing.size < file.size) {
+            if (!window.confirm(t("sftp.confirmResume", { name: file.name }))) continue;
+            resumeFrom = existing.size;
+          } else if (!window.confirm(t("sftp.confirmOverwrite", { name: file.name }))) continue;
         }
-      } catch { /* ignore stat errors, start from 0 */ }
+      } catch (error) { if (isCurrent()) toast.error(String(error)); continue; }
+      if (!isCurrent()) return;
 
-      addTask({
+      const task: TransferTask = {
         id: taskId,
         kind: "upload",
         name: file.name,
@@ -502,12 +396,9 @@ export function SftpPage() {
         resumeFrom: resumeFrom || undefined,
         localFile: file,
         remotePath,
-      });
-
-      const controller = new AbortController();
-      abortRef.current.set(taskId, controller);
-      // P3-C：使用新的 runUpload（复用暂停/续传）
-      void runUpload(taskId, file, remotePath, controller.signal, resumeFrom);
+      };
+      addTask(task);
+      void runTask(task, resumeFrom);
     }
   };
 
@@ -580,28 +471,40 @@ export function SftpPage() {
 
   const handleDownload = async () => {
     if (!sessionId || !selectedEntry || selectedEntry.isDir) return;
+    const epoch = generation.current;
+    const isCurrent = () => mounted.current && generation.current === epoch;
 
     const target = await save({
       title: t("sftp.downloadTitle", { name: selectedEntry.name }),
       defaultPath: selectedEntry.name,
     });
-    if (!target) return;
+    if (!target || !isCurrent()) return;
 
     const taskId = crypto.randomUUID();
     const totalSize = selectedEntry.size;
     const remoteSrcPath = selectedEntry.path;
 
-    // P3-C：检测本地已存在同名文件，若尺寸小于远端则续传（追加写入）
     let resumeFrom = 0;
+    let localMeta;
+    let sourceMeta;
     try {
-      const localMeta = await stat(target);
-      if (localMeta && localMeta.isFile && totalSize > 0 && localMeta.size < totalSize && localMeta.size > 0) {
-        resumeFrom = localMeta.size;
-        toast.message(t("sftp.resumeDownload", { name: selectedEntry.name, size: formatBytes(resumeFrom) }));
+      sourceMeta = await sftpApi.stat(sessionId, remoteSrcPath);
+      if (!isCurrent()) return;
+      if (!sourceMeta || sourceMeta.size !== totalSize) throw new Error(t("sftp.sourceChanged"));
+      // Query existence explicitly; never treat permission errors as a missing file.
+      if (await exists(target)) localMeta = await stat(target);
+      if (!isCurrent()) return;
+      if (localMeta) {
+        if (!localMeta.isFile) throw new Error(t("sftp.destinationDirectory"));
+        if (localMeta.size > 0 && localMeta.size < totalSize) {
+          if (!window.confirm(t("sftp.confirmResume", { name: selectedEntry.name }))) return;
+          resumeFrom = localMeta.size;
+        } else if (!window.confirm(t("sftp.confirmOverwrite", { name: selectedEntry.name }))) return;
       }
-    } catch { /* ignore if file doesn't exist yet */ }
+    } catch (error) { if (isCurrent()) toast.error(String(error)); return; }
+    if (!isCurrent()) return;
 
-    addTask({
+    const task: TransferTask = {
       id: taskId,
       kind: "download",
       name: selectedEntry.name,
@@ -614,11 +517,10 @@ export function SftpPage() {
       resumeFrom: resumeFrom || undefined,
       localFile: target,
       remoteSrcPath,
-    });
-
-    const controller = new AbortController();
-    abortRef.current.set(taskId, controller);
-    void runDownload(taskId, remoteSrcPath, target, controller.signal, totalSize, resumeFrom);
+      sourceModified: sourceMeta.modified,
+    };
+    addTask(task);
+    void runTask(task, resumeFrom);
   };
 
   const handleCloseEditor = () => {
@@ -890,6 +792,12 @@ export function SftpPage() {
                         </span>
                       ) : task.status === "paused" ? (
                         <span className="text-amber-600">{t("sftp.paused")}</span>
+                      ) : task.status === "cancelled" ? (
+                        <span title={t("sftp.partialPreserved")}>{t("sftp.cancelled")}</span>
+                      ) : task.status === "pausing" ? (
+                        <span>{t("sftp.pausing")}</span>
+                      ) : task.status === "cancelling" ? (
+                        <span>{t("sftp.cancelling")}</span>
                       ) : task.status === "running" ? (
                         <Loader2 className="ml-auto h-3 w-3 animate-spin text-primary" />
                       ) : null}
@@ -917,7 +825,8 @@ export function SftpPage() {
                     <button
                       onClick={() => removeTask(task.id)}
                       className="h-5 w-5 shrink-0 rounded text-muted-foreground hover:bg-accent hover:text-foreground"
-                      title={t("common.close")}
+                      title={t(["running", "pausing", "paused", "cancelling"].includes(task.status) ? "sftp.cancelTransfer" : "common.close")}
+                      aria-label={t(["running", "pausing", "paused", "cancelling"].includes(task.status) ? "sftp.cancelTransfer" : "common.close")}
                     >
                       <X className="h-3 w-3" />
                     </button>
@@ -1236,4 +1145,20 @@ function languageForFile(name: string): string {
     default:
       return "plaintext";
   }
+}
+
+/** Read a bounded local prefix for safe resume, closing handles on every outcome. */
+async function readLocalRange(path: string, offset: number, length: number): Promise<Uint8Array> {
+  const file = await open(path, { read: true });
+  try {
+    await file.seek(offset, SeekMode.Start);
+    const bytes = new Uint8Array(length);
+    let used = 0;
+    while (used < length) {
+      const count = await file.read(bytes.subarray(used));
+      if (!count) break;
+      used += count;
+    }
+    return bytes.subarray(0, used);
+  } finally { await file.close(); }
 }

@@ -34,6 +34,21 @@ pub struct FileEntry {
     pub permissions: String,
 }
 
+fn permission_attributes(permissions: u32) -> russh_sftp::protocol::FileAttributes {
+    // FileAttributes::default() includes size=0 and uid/gid=0.
+    // SETSTAT must contain only the attribute the user chose to change.
+    russh_sftp::protocol::FileAttributes {
+        size: None,
+        uid: None,
+        user: None,
+        gid: None,
+        group: None,
+        permissions: Some(permissions),
+        atime: None,
+        mtime: None,
+    }
+}
+
 /// 传输进度
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TransferProgress {
@@ -376,10 +391,7 @@ pub async fn sftp_set_permissions(
     let result: Result<()> = async {
         let sftp = create_sftp_session(&ssh_state, &session_id).await?;
 
-        let metadata = russh_sftp::protocol::FileAttributes {
-            permissions: Some(permissions),
-            ..Default::default()
-        };
+        let metadata = permission_attributes(permissions);
 
         sftp.set_metadata(&path, metadata).await
             .map_err(|e| Error::Ssh(format!("SFTP set_permissions error: {}", e)))?;
@@ -656,5 +668,16 @@ mod tests {
                 "permissions": "755"
             })
         );
+    }
+
+    #[test]
+    fn chmod_only_updates_permissions() {
+        let attributes = permission_attributes(0o600);
+        assert_eq!(attributes.permissions, Some(0o600));
+        assert_eq!(attributes.size, None, "chmod must not truncate the file");
+        assert_eq!(attributes.uid, None, "chmod must not change ownership");
+        assert_eq!(attributes.gid, None);
+        assert_eq!(attributes.atime, None);
+        assert_eq!(attributes.mtime, None);
     }
 }

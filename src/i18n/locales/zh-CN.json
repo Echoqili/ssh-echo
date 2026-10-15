@@ -363,7 +363,18 @@
     "dirTreeEmpty": "无子目录",
     "dirTreeExpand": "展开",
     "dirTreeCollapse": "折叠",
-    "dirTreeError": "加载失败"
+    "dirTreeError": "加载失败",
+    "confirmResume": "是否续传已有的部分文件“{{name}}”？将先校验全部已有内容。取消会保留文件原样。",
+    "confirmOverwrite": "是否替换已有文件“{{name}}”？",
+    "sourceChanged": "源文件已变化，请重新开始传输。",
+    "shortWrite": "目的端未确认完整写入。",
+    "destinationDirectory": "目标路径是目录。",
+    "transferFailed": "{{name}} 传输失败：{{error}}",
+    "cancelTransfer": "取消传输（保留部分文件）",
+    "partialPreserved": "部分文件已保留。",
+    "cancelled": "已取消",
+    "pausing": "暂停中…",
+    "cancelling": "取消中…"
   },
   "database": {
     "title": "数据库管理",

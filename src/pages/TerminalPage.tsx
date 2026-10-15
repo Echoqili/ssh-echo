@@ -738,12 +738,15 @@ export function TerminalPage() {
           <EmptyTerminal onNew={newTab} />
         ) : splitMode === "none" ? (
           <div className="absolute inset-0">
-            <Terminal
-              key={activeTab}
-              sessionId={activeTab}
-              onCommand={handleCommand}
-              onInputWriterChange={handleInputWriterChange}
-            />
+            {tabs.map((id) => (
+              <div key={id} className="absolute inset-0" hidden={id !== activeTab}>
+                <Terminal
+                  sessionId={id}
+                  onCommand={handleCommand}
+                  onInputWriterChange={handleInputWriterChange}
+                />
+              </div>
+            ))}
             {/* P1-3：断开/出错时叠加重连提示，提示用户点击恢复连接 */}
             {activeSession && (activeSession.status === "disconnected" || activeSession.status === "error") && (
               <DisconnectedOverlay

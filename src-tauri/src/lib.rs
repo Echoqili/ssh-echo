@@ -37,6 +37,27 @@ use tauri::Manager;
 pub fn run() {
     log::info!("🚀 SSH ECHO v{} starting...", env!("CARGO_PKG_VERSION"));
 
+    let context = tauri::generate_context!();
+    // Native automation is opt-in and compiled out of release binaries.
+    #[cfg(debug_assertions)]
+    let context = {
+      let mut context = context;
+      if let Some(port) = std::env::var("SSH_ECHO_TEST_CDP_PORT")
+        .ok()
+        .and_then(|value| value.parse::<u16>().ok())
+        .filter(|port| *port > 0)
+    {
+        for window in &mut context.config_mut().app.windows {
+            if window.label == "main" {
+                window.additional_browser_args = Some(format!(
+                    "--remote-debugging-address=127.0.0.1 --remote-debugging-port={port}"
+                ));
+            }
+        }
+      }
+      context
+    };
+
     tauri::Builder::default()
         // 官方插件
         .plugin(tauri_plugin_shell::init())
@@ -47,12 +68,6 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_window_state::Builder::default().build())
-        .setup(|app| {
-            // updater 插件仅桌面端支持
-            #[cfg(desktop)]
-            app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
-            Ok(())
-        })
         .plugin(
             tauri_plugin_log::Builder::new()
                 .targets([
@@ -162,6 +177,8 @@ pub fn run() {
         ])
         // 应用初始化
         .setup(|app| {
+            #[cfg(desktop)]
+            app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
             let app_handle = app.handle().clone();
 
             // 注册全局 AppHandle，用于后台任务发射错误事件
@@ -203,6 +220,6 @@ pub fn run() {
             log::info!("✅ SSH ECHO initialized successfully");
             Ok(())
         })
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("❌ Error while running SSH ECHO");
 }

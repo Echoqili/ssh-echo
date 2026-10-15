@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.6] - Candidate 2026-10-15
+
+### Fixed
+- SFTP empty-file creation, committed progress, prefix-validated resume, pause/cancel ownership and stale session preflight.
+- Permission changes now send only permission attributes, avoiding unintended truncation or ownership changes.
+- Terminal listener ordering, stale callbacks, hidden initial dimensions and normal tab instance preservation.
+- ProxyJump routing/lifetime, strict hop parsing and failed reconnect cleanup/retry state.
+- Enable native persistent credential backends and apply explicit host-key policy.
+
+### Added
+- Native Windows frontend/IPC SSH tests, remote transfer/authentication/stability checks, and isolated credential tests.
+- Manual native three-platform candidate workflows, binary-size gate, checksums and tracked Cargo dependency lock.
+
+Candidate status and outstanding validation: `docs/releases/1.1.6.md`.
+
 ### Added
 - **ER 视图** — 数据库页新增「数据 / ER」分段切换，仅 SQL 库（MySQL/PostgreSQL/Oscar/SQLite/Oracle）可用。后端 `db_get_er_schema` 单命令一次返回整库表结构（列名/类型/主键）与外键关系；前端纯自绘 SVG 画布（节点拖拽、滚轮以光标为锚点缩放、空白平移、FK 贝塞尔连线、适配/重置工具栏），不引入第三方图布局库。Oracle 与 NoSQL（Redis/MongoDB/InfluxDB）返回明确错误（非关系模型）。
 - **终端多标签增强** — 标签支持拖拽重排（纯函数 `moveTab` 可单测）；新增键盘快捷键 `Ctrl/Cmd+Tab`（下一标签）、`Ctrl/Cmd+Shift+Tab`（上一标签）、`Ctrl/Cmd+1..9`（跳转第 N 个）、`Ctrl/Cmd+W`（关闭当前）、`Ctrl/Cmd+T`（新建连接），输入框聚焦时自动跳过以免劫持输入；中键点击关闭标签；右键菜单「关闭 / 关闭其他 / 关闭右侧」；关闭**已连接**会话前弹内联确认框，避免误关生产连接。

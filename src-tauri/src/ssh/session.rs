@@ -252,7 +252,8 @@ impl SessionManager {
         }
 
         // 2. 断开并移除旧 client
-        if let Some(old_client) = self.sessions.lock().await.remove(id) {
+        let old_client = self.sessions.lock().await.remove(id);
+        if let Some(old_client) = old_client {
             let mut old = old_client.lock().await;
             let _ = old.disconnect().await; // 忽略错误，可能已断开
         }
@@ -270,7 +271,10 @@ impl SessionManager {
         if let Some(tx) = self.forward_event_tx.lock().unwrap().clone() {
             new_client.set_forward_event_tx(tx);
         }
-        new_client.connect().await?;
+        if let Err(error) = new_client.connect().await {
+            self.update_status(id, "error");
+            return Err(error);
+        }
 
         let new_client = Arc::new(Mutex::new(new_client));
         // 5. 替换 sessions map
@@ -326,20 +330,16 @@ impl SessionManager {
             })).ok();
         }
 
-        let client = self
-            .sessions
-            .lock()
-            .await
-            .remove(id)
-            .ok_or_else(|| Error::SessionNotFound(id.to_string()))?;
-
-        let mut client = client.lock().await;
-        client.disconnect().await?;
-
-        // 清理元数据与 HostConfig
-        self.metadata.lock().unwrap().remove(id);
-        self.host_configs.lock().unwrap().remove(id);
-        Ok(())
+        // Remove bookkeeping even when reconnect failed before installing a new
+        // client. Release the sessions-map lock before any network operation.
+        let client = self.sessions.lock().await.remove(id);
+        let had_metadata = self.metadata.lock().unwrap().remove(id).is_some();
+        let had_config = self.host_configs.lock().unwrap().remove(id).is_some();
+        match client {
+            Some(client) => client.lock().await.disconnect().await,
+            None if had_metadata || had_config => Ok(()),
+            None => Err(Error::SessionNotFound(id.to_string())),
+        }
     }
 
     /// 获取所有会话
@@ -530,5 +530,42 @@ impl SshSession {
     ) -> Result<()> {
         let mut client = self.client.lock().await;
         client.cancel_remote_forward(remote_host, remote_port).await
+    }
+}
+
+#[cfg(test)]
+mod recovery_regressions {
+    use super::*;
+    #[tokio::test]
+    async fn failed_reconnect_sets_error_and_retains_retry_configuration() {
+        let manager = SessionManager::new();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        let config: HostConfig = serde_json::from_value(serde_json::json!({
+            "name":"closed", "host":"127.0.0.1", "port":port,"user":"test", "timeout":1
+        })).unwrap();
+        manager.host_configs.lock().unwrap().insert("retry".into(), config);
+        manager.metadata.lock().unwrap().insert("retry".into(), SessionInfo {
+            id:"retry".into(),host:"127.0.0.1".into(),username:"test".into(),status:"connected".into(),created_at:0
+        });
+        assert!(manager.reconnect("retry",0).await.is_err());
+        assert_eq!(manager.info("retry").unwrap().status,"error");
+        assert!(manager.host_configs.lock().unwrap().contains_key("retry"));
+        assert!(manager.get("retry").await.is_none());
+        manager.close("retry").await.expect("closing a failed reconnect must clear retained retry credentials");
+        assert!(manager.info("retry").is_none());
+        assert!(!manager.host_configs.lock().unwrap().contains_key("retry"));
+        assert!(matches!(manager.close("retry").await, Err(Error::SessionNotFound(_))));
+    }
+    #[tokio::test]
+    async fn configured_jump_is_used_instead_of_direct_target() {
+        let manager = SessionManager::new();
+        let config: HostConfig = serde_json::from_value(serde_json::json!({
+            "name":"target", "host":"127.0.0.1", "port":1,"user":"test", "timeout":1,
+            "proxyJump":"user@127.0.0.1:0"
+        })).unwrap();
+        let err = match manager.create(config,0).await { Ok(_) => panic!("invalid jump accepted"), Err(e) => e.to_string() };
+        assert!(err.contains("ProxyJump"), "must reject jump before direct target: {err}");
     }
 }
