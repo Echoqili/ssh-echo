@@ -8,7 +8,8 @@
 ## 当前代码状态
 
 - 分支：`main`。
-- 本轮起点：`4b953e2`。本轮完成设计收尾、测试入口及 `1.1.6` 候选配置；提交与推送状态以 Git 为准。
+- 本轮实现提交：`5ab379d`，已推送至 `origin/main`；起点 `4b953e2`。
+- 三平台手动 CI：[运行 38765805091](https://github.com/Echoqili/ssh-echo/actions/runs/38765805091)，结果另行追加，排队或运行中不视为通过。
 - 设计与实施范围：[批准的设计](superpowers/specs/2026-10-15-system-completion-design.md)、[实施计划](superpowers/plans/2026-10-15-system-completion.md)。
 
 ## 2026-10-15 收尾进展
@@ -89,7 +90,7 @@
 
 - [x] 统一版本号、更新日志、候选说明及 Windows NSIS 构建。
 - [ ] 干净环境安装/升级验收；本机已有 `E:\download\SSH ECHO` 安装，未覆盖现有安装。
-- [ ] macOS/Linux 原生工作流实际执行与结果审核；仅配置任务不代表验证通过。
+- [ ] macOS/Linux 原生工作流实际执行与结果审核；CI 38765805091 已手动触发，目前 GitHub 队列尚未分配任务，不能记为通过。
 - [ ] 代码签名、自动更新公钥与正式发布；本轮交付未签名候选。
 
 ## 维护约定

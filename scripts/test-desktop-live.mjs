@@ -85,7 +85,7 @@ async function within(promise, ms, label) {
     clearTimeout(timer);
   }
 }
-async function invoke(cmd, args = {}) {
+async function invoke(cmd, args = {}, timeout = 15000) {
   return within(
     page.evaluate(
       async ({ cmd, args }) => {
@@ -99,7 +99,7 @@ async function invoke(cmd, args = {}) {
       },
       { cmd, args },
     ),
-    15000,
+    timeout,
     `${cmd} timed out`,
   );
 }
@@ -135,7 +135,7 @@ try {
     localFileUiDir = mkdtempSync(path.join(os.tmpdir(), "ssh-echo-file-ui-"));
     const destination = path.join(localFileUiDir, "save-probe.bin");
     const probe = promisify(execFile)("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path.resolve("scripts/save-dialog-live.ps1"), "-AppPid", String(child.pid), "-SavePath", destination], { windowsHide: true, timeout: 25000 });
-    const selection = invoke("plugin:dialog|save", { options: { title: "SSH ECHO isolated save probe", defaultPath: "save-probe.bin" } });
+    const selection = invoke("plugin:dialog|save", { options: { title: "SSH ECHO isolated save probe", defaultPath: "save-probe.bin" } }, 30000);
     const outcomes = await Promise.allSettled([probe, selection]);
     for (const outcome of outcomes) console.log(outcome.status === "fulfilled" ? outcome.value : (outcome.reason.stdout || String(outcome.reason)));
     if (outcomes.some(outcome => outcome.status === "rejected")) throw new Error("Isolated native Save dialog probe failed");

@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][int]$AppPid, [Parameter(Mandatory=$true)][string]$SavePath, [string]$DefaultName)
+param([Parameter(Mandatory=$true)][int]$AppPid, [Parameter(Mandatory=$true)][string]$SavePath)
 $ErrorActionPreference = 'Stop'
 $destination = [IO.Path]::GetFullPath($SavePath)
 $parent = [IO.DirectoryInfo]([IO.Path]::GetDirectoryName($destination))
