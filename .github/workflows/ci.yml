@@ -79,6 +79,12 @@ jobs:
         run: |
           pnpm exec playwright install chromium
           pnpm test:e2e
+      - name: Real isolated full-volume recovery (Linux OpenSSH)
+        if: runner.os == 'Linux'
+        run: |
+          cargo test --manifest-path src-tauri/Cargo.toml --target ${{ steps.native.outputs.target }} --locked --test ssh_live --no-run
+          docker build --tag ssh-echo-ssh-fixture:local scripts/fixtures/ssh-acceptance
+          xvfb-run -a dbus-run-session -- node scripts/test-volume-recovery.mjs
       - name: Build native executable
         run: pnpm tauri build --target ${{ steps.native.outputs.target }} --no-bundle
         env:

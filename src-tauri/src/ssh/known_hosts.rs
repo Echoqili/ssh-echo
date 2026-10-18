@@ -64,6 +64,16 @@ impl KnownHosts {
 
     /// 加载默认的 known_hosts 文件
     pub fn load_default() -> Result<Self> {
+        // Debug-only native acceptance fixtures use a pinned, isolated store.
+        // This selects storage; it never disables server-key verification.
+        #[cfg(debug_assertions)]
+        if let Some(path) = std::env::var_os("SSH_ECHO_TEST_KNOWN_HOSTS") {
+            let path = PathBuf::from(path);
+            if !path.is_absolute() {
+                return Err(Error::Config("Test known_hosts path must be absolute".into()));
+            }
+            return Self::load(&path);
+        }
         let data_dir = dirs::data_dir()
             .ok_or_else(|| Error::Config("Cannot find data directory".into()))?;
         let path = data_dir.join("ssh-echo").join("known_hosts");

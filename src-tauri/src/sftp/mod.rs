@@ -71,6 +71,25 @@ pub enum TransferStatus {
 
 // ============ Helper Functions ============
 
+const MAX_SFTP_WRITES: usize = 8;
+
+// File::write_all queues writes. On failure, drain their responses and await
+// CLOSE before dropping the subsystem, or late replies can kill the SSH stream.
+async fn write_and_finish<W: tokio::io::AsyncWrite + Unpin>(file: &mut W, data: &[u8]) -> std::io::Result<()> {
+    use tokio::io::AsyncWriteExt;
+    let mut outcome = file.write_all(data).await;
+    // Each failed flush consumes at least one pending write acknowledgement;
+    // the bound matches the explicit session configuration below.
+    for _ in 0..=MAX_SFTP_WRITES {
+        let flushed = file.flush().await;
+        let finished = flushed.is_ok();
+        if outcome.is_ok() { outcome = flushed; }
+        if finished { break; }
+    }
+    let closed = file.shutdown().await;
+    outcome.and(closed)
+}
+
 async fn audit_sftp(
     ssh_state: &SshState,
     session_id: &str,
@@ -116,7 +135,10 @@ async fn initialize_sftp_channel(channel: russh::Channel<russh::client::Msg>) ->
     let stream = channel.into_stream();
 
     // 创建 SFTP 会话
-    let sftp = SftpSession::new(stream).await
+    let sftp = SftpSession::new_with_config(stream, russh_sftp::client::Config {
+        max_concurrent_writes: MAX_SFTP_WRITES,
+        ..Default::default()
+    }).await
         .map_err(|e| Error::Ssh(format!("SFTP error: {}", e)))?;
 
     Ok(sftp)
@@ -225,11 +247,8 @@ pub async fn sftp_write_file(
             .map_err(|e| Error::Ssh(format!("SFTP create error: {}", e)))?;
 
         // 写入内容
-        use tokio::io::AsyncWriteExt;
-        file.write_all(&contents).await
+        write_and_finish(&mut file, &contents).await
             .map_err(|e| Error::Ssh(format!("SFTP write error: {}", e)))?;
-        file.flush().await
-            .map_err(|e| Error::Ssh(format!("SFTP flush error: {}", e)))?;
 
         Ok(())
     }
@@ -549,7 +568,7 @@ pub async fn sftp_write_range(
     let result: Result<u64> = async {
         let sftp = create_sftp_session(&ssh_state, &session_id).await?;
 
-        use tokio::io::{AsyncSeekExt, AsyncWriteExt};
+        use tokio::io::AsyncSeekExt;
 
         let mut file = match (mode.as_str(), offset) {
             ("overwrite", 0) => sftp.create(&path).await
@@ -564,10 +583,8 @@ pub async fn sftp_write_range(
 
         file.seek(std::io::SeekFrom::Start(offset)).await
             .map_err(|e| Error::Ssh(format!("SFTP seek error: {}", e)))?;
-        file.write_all(&data).await
+        write_and_finish(&mut file, &data).await
             .map_err(|e| Error::Ssh(format!("SFTP write error: {}", e)))?;
-        file.flush().await
-            .map_err(|e| Error::Ssh(format!("SFTP flush error: {}", e)))?;
 
         Ok(bytes)
     }
@@ -593,6 +610,54 @@ pub async fn sftp_write_range(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    struct PendingWriteFixture {
+        write_error: bool,
+        pending_errors: usize,
+        close_error: bool,
+        closed: bool,
+    }
+
+    impl tokio::io::AsyncWrite for PendingWriteFixture {
+        fn poll_write(self: std::pin::Pin<&mut Self>, _: &mut std::task::Context<'_>, data: &[u8]) -> std::task::Poll<std::io::Result<usize>> {
+            std::task::Poll::Ready(if self.write_error { Err(std::io::Error::other("original write failed")) } else { Ok(data.len()) })
+        }
+        fn poll_flush(mut self: std::pin::Pin<&mut Self>, _: &mut std::task::Context<'_>) -> std::task::Poll<std::io::Result<()>> {
+            if self.pending_errors > 0 {
+                self.pending_errors -= 1;
+                std::task::Poll::Ready(Err(std::io::Error::other("late write failed")))
+            } else { std::task::Poll::Ready(Ok(())) }
+        }
+        fn poll_shutdown(mut self: std::pin::Pin<&mut Self>, _: &mut std::task::Context<'_>) -> std::task::Poll<std::io::Result<()>> {
+            assert_eq!(self.pending_errors, 0, "close must wait for pending acknowledgements");
+            self.closed = true;
+            std::task::Poll::Ready(if self.close_error { Err(std::io::Error::other("close failed")) } else { Ok(()) })
+        }
+    }
+
+    #[tokio::test]
+    async fn failed_upload_drains_all_pending_errors_and_closes_without_masking_cause() {
+        let mut file = PendingWriteFixture { write_error: true, pending_errors: MAX_SFTP_WRITES, close_error: true, closed: false };
+        let error = write_and_finish(&mut file, b"payload").await.unwrap_err();
+        assert_eq!(error.to_string(), "original write failed");
+        assert!(file.closed);
+    }
+
+    #[tokio::test]
+    async fn upload_surfaces_late_acknowledgement_and_close_failures() {
+        for (pending_errors, close_error, expected) in [(2, false, "late write failed"), (0, true, "close failed")] {
+            let mut file = PendingWriteFixture { write_error: false, pending_errors, close_error, closed: false };
+            assert_eq!(write_and_finish(&mut file, b"payload").await.unwrap_err().to_string(), expected);
+            assert!(file.closed);
+        }
+    }
+
+    #[tokio::test]
+    async fn empty_upload_still_flushes_and_closes_the_created_file() {
+        let mut file = PendingWriteFixture { write_error: false, pending_errors: 0, close_error: false, closed: false };
+        write_and_finish(&mut file, b"").await.unwrap();
+        assert!(file.closed);
+    }
 
     #[tokio::test]
     async fn sftp_initialization_requests_subsystem_over_real_ssh() {

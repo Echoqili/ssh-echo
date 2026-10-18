@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - SFTP empty-file creation, committed progress, prefix-validated resume, pause/cancel ownership and stale session preflight.
 - Permission changes now send only permission attributes, avoiding unintended truncation or ownership changes.
+- Drain pending SFTP write responses and await file close after upload failure, preserving the SSH connection and the original error when the destination fills up.
 - Terminal listener ordering, stale callbacks, hidden initial dimensions and normal tab instance preservation.
 - Preserve terminal instances across split layouts and divider resizing; clean up drag listeners and document interaction styles on unmount/blur.
 - ProxyJump routing/lifetime, strict hop parsing and failed reconnect cleanup/retry state.

@@ -12,6 +12,10 @@ use tauri::{Listener, Manager};
 mod live_transfer;
 
 fn main() {
+    if std::env::var("SSH_TEST_ENOSPC_ONLY").as_deref() == Ok("1") {
+        assert!(cfg!(debug_assertions), "isolated volume acceptance requires a debug test binary");
+        assert!(std::env::var_os("SSH_ECHO_TEST_KNOWN_HOSTS").is_some(), "isolated volume acceptance requires a dedicated trust store");
+    }
     let Ok(host) = std::env::var("SSH_TEST_HOST") else {
         println!("SKIP: set SSH_TEST_HOST, SSH_TEST_USER and SSH_TEST_PASSWORD to run live SSH checks");
         return;
@@ -58,8 +62,12 @@ fn main() {
         for id in app.state::<SshState>().sessions.list().await {
             let _ = tokio::time::timeout(Duration::from_secs(2), ssh::ssh_disconnect(app.state(), id)).await;
         }
-        cleanup?;
-        check.map_err(|_| "live SSH test exceeded configured deadline".to_string())?
+        let check = check.map_err(|_| "live SSH test exceeded configured deadline".to_string()).and_then(|result| result);
+        match (check, cleanup) {
+            (Err(cause), Err(cleanup_error)) => Err(format!("{cause}; cleanup also failed: {cleanup_error}")),
+            (Err(cause), _) => Err(cause),
+            (Ok(()), cleanup) => cleanup,
+        }
     });
     if let Err(error) = result {
         eprintln!("FAIL: {error}");
@@ -77,6 +85,19 @@ async fn run(app: &tauri::App, config: HostConfig, sandbox: &str, idle_secs: u64
         return Err("ssh_execute did not return the authenticated username".into());
     }
     println!("PASS: Tauri ssh_execute returns real remote output");
+    if std::env::var("SSH_TEST_ENOSPC_ONLY").as_deref() == Ok("1") {
+        let second = ssh::ssh_connect(app.state(), app.state(), config.clone()).await.map_err(|e| e.to_string())?;
+        println!("INFO: volume fixture has two authenticated sessions");
+        live_transfer::full_volume_recovery(app, &first, &second, sandbox).await?;
+        for id in [first, second] {
+            ssh::ssh_disconnect(app.state(), id).await.map_err(|e| e.to_string())?;
+        }
+        if !ssh::ssh_list_sessions(app.state()).await.map_err(|e| e.to_string())?.is_empty() {
+            return Err("volume recovery left registered sessions".into());
+        }
+        println!("PASS: volume recovery sessions disconnected and registry cleared");
+        return Ok(());
+    }
     if std::env::var("SSH_TEST_AUTH_ONLY").as_deref() == Ok("1") {
         ssh::ssh_reconnect(app.state(), app.state(), first.clone()).await.map_err(|e| e.to_string())?;
         let result = ssh::ssh_execute(app.state(), first.clone(), "whoami".into()).await.map_err(|e| e.to_string())?;

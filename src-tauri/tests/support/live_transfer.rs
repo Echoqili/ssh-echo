@@ -111,6 +111,79 @@ pub async fn concurrent(app: &tauri::App, sessions: &[String]) -> Result<(), Str
     Ok(())
 }
 
+async fn volume_usage(app: &tauri::App, session: &str) -> Result<(u64, u64), String> {
+    let result = ssh::ssh_execute(app.state(), session.into(), "df -Pk /dev/shm".into()).await.map_err(|e| e.to_string())?;
+    if result.exit_code != 0 { return Err("fixture df failed".into()); }
+    let fields: Vec<_> = result.stdout.lines().last().ok_or("missing df output")?.split_whitespace().collect();
+    if fields.len() < 6 { return Err("unexpected fixture df output".into()); }
+    let total = fields[1].parse::<u64>().map_err(|_| "invalid df total")? * 1024;
+    let available = fields[3].parse::<u64>().map_err(|_| "invalid df available")? * 1024;
+    Ok((total, available))
+}
+
+/// Actual ENOSPC on a small, explicitly tagged Docker tmpfs; never fill a host disk.
+pub async fn full_volume_recovery(app: &tauri::App, first: &str, second: &str, root: &str) -> Result<(), String> {
+    check_root(root)?;
+    if !root.starts_with("/dev/shm/") { return Err("volume test requires isolated /dev/shm".into()); }
+    let token = std::env::var("SSH_TEST_VOLUME_TOKEN").map_err(|_| "missing fixture UUID")?;
+    uuid::Uuid::parse_str(&token).map_err(|_| "invalid fixture UUID")?;
+    let marker = ssh::ssh_execute(app.state(), first.into(), "cat /dev/shm/.ssh-echo-enospc-fixture; printf '\\n'; stat -f -c %T /dev/shm".into()).await.map_err(|e| e.to_string())?;
+    if marker.exit_code != 0 || marker.stdout.trim() != format!("{token}\ntmpfs") {
+        return Err("refusing to fill a filesystem without this run's tmpfs fixture marker".into());
+    }
+    println!("INFO: isolated tmpfs UUID marker verified");
+    let (capacity, available) = volume_usage(app, first).await?;
+    if !(1024 * 1024..=16 * 1024 * 1024).contains(&capacity) || available < 1024 * 1024 {
+        return Err("fixture capacity must be 1..16 MiB with at least 1 MiB free".into());
+    }
+    sftp::sftp_create_dir(app.state(), first.into(), root.into()).await.map_err(|e| e.to_string())?;
+    let path = format!("{root}/full.bin");
+    let oversized = vec![0x5a; capacity as usize + 1024 * 1024];
+    let whole_error = sftp::sftp_write_file(app.state(), first.into(), path.clone(), oversized).await;
+    if whole_error.is_ok() { return Err("oversized whole-file upload incorrectly reported success".into()); }
+    if volume_usage(app, first).await?.1 != 0 { return Err("whole-file failure did not actually exhaust fixture space".into()); }
+    println!("PASS: real ENOSPC whole-file upload returns error with zero available bytes");
+    sftp::sftp_remove_file(app.state(), first.into(), path.clone()).await.map_err(|e| e.to_string())?;
+
+    const CHUNK: usize = 256 * 1024;
+    let chunk = vec![0xa5; CHUNK];
+    let mut committed = 0u64;
+    let mut failed = false;
+    while committed <= capacity {
+        let result = sftp::sftp_write_range(app.state(), first.into(), path.clone(), committed,
+            if committed == 0 { "overwrite" } else { "append" }.into(), chunk.clone()).await;
+        match result {
+            Ok(bytes) if bytes == CHUNK as u64 => committed += bytes,
+            Ok(_) => return Err("range upload returned an unreported short write".into()),
+            Err(_) => { failed = true; break; }
+        }
+    }
+    if !failed || volume_usage(app, first).await?.1 != 0 { return Err("range upload did not fail at actual capacity".into()); }
+    let partial = sftp::sftp_stat(app.state(), first.into(), path.clone()).await.map_err(|e| e.to_string())?.ok_or("missing partial upload")?;
+    if committed > partial.size || partial.size >= capacity + CHUNK as u64 {
+        return Err("invalid partial size or confirmed upload offset".into());
+    }
+    let prefix = sftp::sftp_read_range(app.state(), first.into(), path.clone(), 0, 65536).await.map_err(|e| e.to_string())?;
+    if prefix.len() != 65536 || prefix.iter().any(|&byte| byte != 0xa5) { return Err("partial-file prefix corrupted".into()); }
+    for session in [first, second] {
+        let result = ssh::ssh_execute(app.state(), session.into(), "printf full-but-connected".into()).await.map_err(|e| e.to_string())?;
+        if result.exit_code != 0 || result.stdout != "full-but-connected" { return Err("full volume broke an SSH session".into()); }
+    }
+    println!("PASS: real ENOSPC range upload fails; partial bytes preserved and both SSH sessions usable (confirmed={committed}, actual={})", partial.size);
+
+    sftp::sftp_remove_file(app.state(), first.into(), path.clone()).await.map_err(|e| e.to_string())?;
+    if volume_usage(app, first).await?.1 < 1024 * 1024 { return Err("test-file removal did not release capacity".into()); }
+    let payload: Vec<u8> = (0..1024 * 1024).map(|index| ((index * 73 + index / 113) % 251) as u8).collect();
+    sftp::sftp_write_file(app.state(), first.into(), path.clone(), payload.clone()).await.map_err(|e| e.to_string())?;
+    if sftp::sftp_read_file(app.state(), first.into(), path).await.map_err(|e| e.to_string())? != payload {
+        return Err("upload after freeing space did not match source bytes".into());
+    }
+    println!("PASS: freeing only the test partial file restores a byte-exact 1 MiB upload/download");
+    cleanup(app, first, root).await?;
+    println!("PASS: volume recovery sandbox removed");
+    Ok(())
+}
+
 /// Sustained low-rate SSH and SFTP correctness check, not a capacity benchmark.
 pub async fn soak(app: &tauri::App, sessions: &[String], root: &str, seconds: u64) -> Result<(), String> {
     check_root(root)?;
