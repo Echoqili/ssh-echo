@@ -11,6 +11,7 @@
 - 前轮实现 `fd77e0a`、安装校验 `a80df94`、长测记录 `1f49438` 均已推送至 `origin/main`。本轮在此基础上完成隔离空间耗尽恢复实测与修复，见下方记录。
 - 本轮修复提交 `23603a0` 已推送至 `origin/main`。
 - 安装交付与构件记录提交 `530fa45` 已推送；该提交为本次文件清理的代码基线。
+- 文件清理与状态整理提交 `a2af657`；随后新增设置使用指南，实现提交 `6f3b2fe`，实际安装入口验收通过。
 - 最新三平台手动 CI：[运行 39096321885](https://github.com/Echoqili/ssh-echo/actions/runs/39096321885)，当前排队，未视为通过。
 - 设计与实施范围：[批准的设计](superpowers/specs/2026-10-15-system-completion-design.md)、[实施计划](superpowers/plans/2026-10-15-system-completion.md)。
 
@@ -23,8 +24,8 @@
 | 连接与认证 | 密码、公钥、加密私钥、临时 Agent、同机真实 ProxyJump/重连、Strict 策略、Windows 隔离钥匙串通过 | [10-18 报告](test-report-2026-10-18.md) |
 | 持续负载与本机断流 | 四会话 1800 秒、347 轮、1388 次文件校验通过；本机真实 TCP 断流/独立性/认证恢复回归通过 | [资源采样与边界](test-report-2026-10-18.md) |
 | 空间耗尽恢复 | 隔离 8 MiB tmpfs 实际满载，写入失败不再断开 SSH；释放测试文件后 1 MiB 重新传输一致 | [隔离验收](isolated-volume-acceptance.md) |
-| Windows 候选交付 | 1.1.6 未签名 NSIS 已构建、更新现有安装并验证完整性和启动，保留 1.1.5/1.1.6 回退文件 | [最新构件与安装](isolated-volume-acceptance.md#修复候选与现有安装) |
-| 设置内使用指南 | 独立分栏、六个可展开章节、中英文切换、离线阅读和快捷键说明；浏览器键盘与语言检查通过 | [指南实施记录](superpowers/plans/2026-10-18-settings-user-guide.md) |
+| Windows 候选交付 | 包含使用指南的 1.1.6 未签名 NSIS 已构建、更新现有安装并验证完整性和实际设置入口，回退文件保留 | [最新构件与安装](superpowers/plans/2026-10-18-settings-user-guide.md#windows-candidate-and-native-acceptance) |
+| 设置内使用指南 | 独立分栏、六个可展开章节、中英文切换、离线阅读和快捷键说明；浏览器键盘/语言检查和真实桌面中文入口通过 | [指南实施记录](superpowers/plans/2026-10-18-settings-user-guide.md) |
 
 最新已执行测试：使用指南改动后前端 138 项、浏览器 60 项、ESLint 与 TypeScript/Vite 构建通过；前轮 Node 13 项，空间耗尽修复后 Rust 81 项通过、1 项钥匙串测试按默认配置忽略，基础集成 4/4。本次指南未修改 Rust 后端，未重复运行上述 Rust/Node 业务测试。
 
@@ -65,6 +66,8 @@
 详细结果与剩余验收项见 [2026-10-15 测试报告](test-report-2026-10-15.md) 和 [原生桌面复跑说明](native-desktop-testing.md)。以下历史记录保留其当时的验证边界。
 
 ## 2026-10-18 后续进展
+
+- 新增“设置 → 使用指南”：快速开始、终端与快捷键、文件传输、常用工具、设置安全及常见问题，离线可读并跟随中英文切换。实际安装的设置入口、指南标题和内容通过 Windows UI Automation 验收；最新安装包与校验和见[指南交付记录](superpowers/plans/2026-10-18-settings-user-guide.md#windows-candidate-and-native-acceptance)。
 
 - 分屏改为固定终端容器，布局/比例/主副交换不重建终端；拖动时卸载和失焦均清理窗口监听并恢复全局样式。
 - 原生分屏实测通过，远端 PTY 变量和终端 DOM 均保留；新增真实 TCP 断流、独立连接与认证失败后恢复测试。

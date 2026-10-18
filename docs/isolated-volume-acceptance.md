@@ -44,6 +44,8 @@ Rust **81 项单元测试通过、1 项钥匙串测试按默认配置忽略**，
 
 ## 修复候选与现有安装
 
+本节为仅包含空间耗尽修复时的历史构建。后续加入设置指南的最新候选与安装校验和见[指南交付记录](superpowers/plans/2026-10-18-settings-user-guide.md#windows-candidate-and-native-acceptance)。
+
 本轮重新构建 1.1.6 未签名 Windows NSIS 候选，版本号未用于正式发布。TypeScript/Vite 构建通过，Rust release 构建与 NSIS 打包通过，exe 低于 128 MiB 门禁。本表取代前轮报告中的同名本机构件校验和，前轮数值保留为历史证据。
 
 | 文件 | 字节 | SHA-256 |
