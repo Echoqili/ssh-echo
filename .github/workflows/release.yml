@@ -50,7 +50,7 @@ jobs:
       - run: pnpm type-check
       - run: pnpm lint
       - run: pnpm test:unit
-      - run: node --test scripts/check-binary-size.test.mjs
+      - run: node --test scripts/check-binary-size.test.mjs scripts/test-agent.test.mjs
       - name: Browser UI regression (mock IPC)
         run: |
           pnpm exec playwright install chromium

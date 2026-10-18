@@ -67,7 +67,7 @@ jobs:
       - run: pnpm type-check
       - run: pnpm lint
       - run: pnpm test:unit
-      - run: node --test scripts/check-binary-size.test.mjs
+      - run: node --test scripts/check-binary-size.test.mjs scripts/test-agent.test.mjs
       - name: Rust native tests (Windows/macOS)
         if: runner.os != 'Linux'
         run: cargo test --manifest-path src-tauri/Cargo.toml --target ${{ steps.native.outputs.target }} --locked --lib --test integration

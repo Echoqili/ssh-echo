@@ -13,11 +13,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - SFTP empty-file creation, committed progress, prefix-validated resume, pause/cancel ownership and stale session preflight.
 - Permission changes now send only permission attributes, avoiding unintended truncation or ownership changes.
 - Terminal listener ordering, stale callbacks, hidden initial dimensions and normal tab instance preservation.
+- Preserve terminal instances across split layouts and divider resizing; clean up drag listeners and document interaction styles on unmount/blur.
 - ProxyJump routing/lifetime, strict hop parsing and failed reconnect cleanup/retry state.
 - Enable native persistent credential backends and apply explicit host-key policy.
 
 ### Added
 - Native Windows frontend/IPC SSH tests, remote transfer/authentication/stability checks, and isolated credential tests.
+- Real TCP fault isolation, temporary Agent/remote ProxyJump acceptance, and configurable four-session soak with process sampling.
 - Manual native three-platform candidate workflows, binary-size gate, checksums and tracked Cargo dependency lock.
 
 Candidate status and outstanding validation: `docs/releases/1.1.6.md`.

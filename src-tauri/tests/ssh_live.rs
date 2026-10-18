@@ -43,11 +43,13 @@ fn main() {
     let runtime = tokio::runtime::Runtime::new().expect("create test runtime");
     let idle_secs = std::env::var("SSH_TEST_IDLE_SECS").unwrap_or_else(|_| "12".into()).parse::<u64>().expect("SSH_TEST_IDLE_SECS must be seconds");
     assert!((12..=86400).contains(&idle_secs), "SSH_TEST_IDLE_SECS must be 12..86400");
+    let soak_secs = std::env::var("SSH_TEST_SOAK_SECS").unwrap_or_else(|_| "0".into()).parse::<u64>().expect("SSH_TEST_SOAK_SECS must be seconds");
+    assert!(soak_secs <= 86400, "SSH_TEST_SOAK_SECS must be 0..86400");
     let remote_root = std::env::var("SSH_TEST_REMOTE_DIR").unwrap_or_else(|_| "/tmp".into());
     assert!(["/tmp", "/dev/shm"].contains(&remote_root.as_str()), "SSH_TEST_REMOTE_DIR must be /tmp or /dev/shm");
     let sandbox = format!("{remote_root}/ssh-echo-live-{}", uuid::Uuid::new_v4());
     let result = runtime.block_on(async {
-        let check = tokio::time::timeout(Duration::from_secs(idle_secs + 180), run(&app, config, &sandbox, idle_secs)).await;
+        let check = tokio::time::timeout(Duration::from_secs(idle_secs + soak_secs + 180), run(&app, config, &sandbox, idle_secs, soak_secs)).await;
         let cleanup = if let Some(id) = app.state::<SshState>().sessions.list().await.first() {
             tokio::time::timeout(Duration::from_secs(30), live_transfer::cleanup(&app, id, &sandbox)).await
                 .map_err(|_| "remote sandbox cleanup timed out".to_string()).and_then(|result| result)
@@ -65,7 +67,7 @@ fn main() {
     }
 }
 
-async fn run(app: &tauri::App, config: HostConfig, sandbox: &str, idle_secs: u64) -> Result<(), String> {
+async fn run(app: &tauri::App, config: HostConfig, sandbox: &str, idle_secs: u64, soak_secs: u64) -> Result<(), String> {
     let username = config.user.clone();
     let first = ssh::ssh_connect(app.state(), app.state(), config.clone()).await.map_err(|e| e.to_string())?;
     println!("PASS: Tauri ssh_connect authenticated using Rust backend");
@@ -95,6 +97,7 @@ async fn run(app: &tauri::App, config: HostConfig, sandbox: &str, idle_secs: u64
         concurrent_ids.push(ssh::ssh_connect(app.state(), app.state(), config.clone()).await.map_err(|e| e.to_string())?);
     }
     live_transfer::concurrent(app, &concurrent_ids).await?;
+    if soak_secs > 0 { live_transfer::soak(app, &concurrent_ids, sandbox, soak_secs).await?; }
     for id in &concurrent_ids[2..] {
         ssh::ssh_disconnect(app.state(), id.clone()).await.map_err(|e| e.to_string())?;
     }

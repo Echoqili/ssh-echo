@@ -85,6 +85,9 @@ export function TerminalPage() {
 
   const inputRefs = useRef<Map<string, (data: string) => void>>(new Map());
   const draggingRef = useRef(false);
+  const dividerDragCleanup = useRef<(() => void) | null>(null);
+
+  useEffect(() => () => dividerDragCleanup.current?.(), []);
 
   const handleInputWriterChange = useCallback(
     (id: string, writer: ((data: string) => void) | null) => {
@@ -168,11 +171,14 @@ export function TerminalPage() {
   const handleDividerMouseDown = useCallback(
     (e: React.MouseEvent) => {
       if (splitMode === "none") return;
+      dividerDragCleanup.current?.();
       e.preventDefault();
       const container = e.currentTarget.parentElement as HTMLElement | null;
       if (!container) return;
       const rect = container.getBoundingClientRect();
       const horizontal = splitMode === "horizontal";
+      const previousCursor = document.body.style.cursor;
+      const previousUserSelect = document.body.style.userSelect;
       draggingRef.current = true;
 
       const onMove = (ev: MouseEvent) => {
@@ -189,13 +195,17 @@ export function TerminalPage() {
         draggingRef.current = false;
         window.removeEventListener("mousemove", onMove);
         window.removeEventListener("mouseup", onUp);
-        document.body.style.cursor = "";
-        document.body.style.userSelect = "";
+        window.removeEventListener("blur", onUp);
+        document.body.style.cursor = previousCursor;
+        document.body.style.userSelect = previousUserSelect;
+        dividerDragCleanup.current = null;
       };
+      dividerDragCleanup.current = onUp;
       document.body.style.cursor = horizontal ? "col-resize" : "row-resize";
       document.body.style.userSelect = "none";
       window.addEventListener("mousemove", onMove);
       window.addEventListener("mouseup", onUp);
+      window.addEventListener("blur", onUp);
     },
     [splitMode],
   );
@@ -439,6 +449,21 @@ export function TerminalPage() {
     splitMode !== "none" &&
     splitSessionId !== null &&
     splitSessionId !== activeTab;
+
+  // Keep every terminal under the same keyed parent across layout changes.
+  // Moving it between React subtrees would dispose xterm and restart its PTY.
+  const primaryBounds = {
+    left: 0,
+    top: 0,
+    width: splitMode === "horizontal" ? `calc(${flexRatio * 100}% - 2px)` : "100%",
+    height: splitMode === "vertical" ? `calc(${flexRatio * 100}% - 2px)` : "100%",
+  };
+  const secondaryBounds = {
+    left: splitMode === "horizontal" ? `calc(${flexRatio * 100}% + 2px)` : 0,
+    top: splitMode === "vertical" ? `calc(${flexRatio * 100}% + 2px)` : 0,
+    width: splitMode === "horizontal" ? `calc(${(1 - flexRatio) * 100}% - 2px)` : "100%",
+    height: splitMode === "vertical" ? `calc(${(1 - flexRatio) * 100}% - 2px)` : "100%",
+  };
 
   // URL 中指定了 sessionId，但该会话已失效或不存在时，直接重定向到首页
   if (sessionId && !sessions.some((s) => s.id === sessionId)) {
@@ -736,82 +761,59 @@ export function TerminalPage() {
       <div className="relative flex-1 overflow-hidden">
         {tabs.length === 0 || !activeTab ? (
           <EmptyTerminal onNew={newTab} />
-        ) : splitMode === "none" ? (
-          <div className="absolute inset-0">
-            {tabs.map((id) => (
-              <div key={id} className="absolute inset-0" hidden={id !== activeTab}>
-                <Terminal
-                  sessionId={id}
-                  onCommand={handleCommand}
-                  onInputWriterChange={handleInputWriterChange}
-                />
-              </div>
-            ))}
-            {/* P1-3：断开/出错时叠加重连提示，提示用户点击恢复连接 */}
-            {activeSession && (activeSession.status === "disconnected" || activeSession.status === "error") && (
-              <DisconnectedOverlay
-                sessionId={activeTab}
-                isReconnecting={reconnectingIds.has(activeTab)}
-                onReconnect={() => handleReconnect(activeTab)}
-              />
-            )}
-            {activeSession?.status === "connecting" && reconnectingIds.has(activeTab) && (
-              <ReconnectingOverlay />
-            )}
-          </div>
         ) : (
-          <div
-            className="flex h-full"
-            style={{ flexDirection: splitMode === "horizontal" ? "row" : "column" }}
-          >
-            {/* 主 pane - 当前 activeTab */}
-            <div
-              style={{ flex: flexRatio }}
-              className="relative min-h-0 min-w-0 overflow-hidden"
-            >
-              <Terminal
-                key={activeTab}
-                sessionId={activeTab}
-                onCommand={handleCommand}
-                onInputWriterChange={handleInputWriterChange}
-              />
-              {activeSession && (activeSession.status === "disconnected" || activeSession.status === "error") && (
-                <DisconnectedOverlay
-                  sessionId={activeTab}
-                  isReconnecting={reconnectingIds.has(activeTab)}
-                  onReconnect={() => handleReconnect(activeTab)}
+          <div className="absolute inset-0">
+            {tabs.map((id) => {
+              const secondary = showSplitTerminal && id === splitSessionId;
+              const session = sessions.find((item) => item.id === id);
+              return (
+                <div
+                  key={id}
+                  data-terminal-pane={id}
+                  className="absolute min-h-0 min-w-0 overflow-hidden"
+                  style={secondary ? secondaryBounds : primaryBounds}
+                  hidden={id !== activeTab && !secondary}
+                >
+                  <Terminal
+                    sessionId={id}
+                    onCommand={handleCommand}
+                    onInputWriterChange={handleInputWriterChange}
+                  />
+                  {session && (session.status === "disconnected" || session.status === "error") && (
+                    <DisconnectedOverlay
+                      sessionId={id}
+                      isReconnecting={reconnectingIds.has(id)}
+                      onReconnect={() => handleReconnect(id)}
+                    />
+                  )}
+                  {session?.status === "connecting" && reconnectingIds.has(id) && (
+                    <ReconnectingOverlay />
+                  )}
+                </div>
+              );
+            })}
+            {splitMode !== "none" && (
+              <>
+                <div
+                  onMouseDown={handleDividerMouseDown}
+                  className={cn(
+                    "absolute bg-border transition-colors hover:bg-primary/40",
+                    splitMode === "horizontal" ? "cursor-col-resize" : "cursor-row-resize",
+                  )}
+                  style={splitMode === "horizontal"
+                    ? { left: primaryBounds.width, top: 0, width: 4, height: "100%" }
+                    : { left: 0, top: primaryBounds.height, width: "100%", height: 4 }}
                 />
-              )}
-            </div>
-            {/* 可拖拽分割线 */}
-            <div
-              onMouseDown={handleDividerMouseDown}
-              className={cn(
-                "shrink-0 bg-border transition-colors hover:bg-primary/40",
-                splitMode === "horizontal"
-                  ? "cursor-col-resize w-1"
-                  : "cursor-row-resize h-1",
-              )}
-            />
-            {/* 副 pane - splitSessionId 或会话选择器 */}
-            <div
-              style={{ flex: 1 - flexRatio }}
-              className="relative min-h-0 min-w-0 overflow-hidden"
-            >
-              {showSplitTerminal && splitSessionId ? (
-                <Terminal
-                  key={splitSessionId}
-                  sessionId={splitSessionId}
-                  onCommand={handleCommand}
-                  onInputWriterChange={handleInputWriterChange}
-                />
-              ) : (
-                <SplitSessionSelector
-                  sessions={availableSplitSessions}
-                  onSelect={(id) => setSplitSessionId(id)}
-                />
-              )}
-            </div>
+                {!showSplitTerminal && (
+                  <div className="absolute overflow-hidden" style={secondaryBounds}>
+                    <SplitSessionSelector
+                      sessions={availableSplitSessions}
+                      onSelect={setSplitSessionId}
+                    />
+                  </div>
+                )}
+              </>
+            )}
           </div>
         )}
 

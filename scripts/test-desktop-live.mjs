@@ -257,6 +257,25 @@ try {
   console.log(
     "PASS real tab switch, retained terminal DOM, actual IPC output; screenshot test-results/desktop-live.png",
   );
+  if (process.env.SSH_DESKTOP_SPLIT_UI === "1") {
+    await terminal().locator(".xterm-helper-textarea").pressSequentially(`SSH_ECHO_LAYOUT_PROBE='${token}'; printf 'LAYOUT_BEFORE_%s\\n' "$SSH_ECHO_LAYOUT_PROBE"`, { delay: 1 });
+    await terminal().locator(".xterm-helper-textarea").press("Enter");
+    await expect.poll(() => output(), { timeout: 15000 }).toContain(`LAYOUT_BEFORE_${token}`);
+    const otherInput = await page.locator(`[data-session-id="${second}"] .xterm-helper-textarea`).elementHandle();
+    await page.getByRole("button", { name: /^(水平分割|Split horizontally)$/ }).click();
+    await page.getByRole("button").filter({ hasText: secondName }).click();
+    await expect(page.locator(`[data-session-id="${second}"]`)).toBeVisible();
+    await page.getByRole("button", { name: /^(垂直分割|Split vertically)$/ }).click();
+    await page.getByRole("button", { name: /^(垂直分割|Split vertically)$/ }).click();
+    if (!(await originalTextarea.evaluate(node => node.isConnected)) || !(await otherInput.evaluate(node => node.isConnected))) {
+      throw new Error("Split transition disposed a terminal");
+    }
+    await terminal().locator(".xterm-helper-textarea").pressSequentially("printf 'LAYOUT_AFTER_%s\\n' \"$SSH_ECHO_LAYOUT_PROBE\"", { delay: 1 });
+    await terminal().locator(".xterm-helper-textarea").press("Enter");
+    await expect.poll(() => output(), { timeout: 15000 }).toContain(`LAYOUT_AFTER_${token}`);
+    await page.screenshot({ path: "test-results/desktop-split-live.png" });
+    console.log("PASS native split transitions preserve terminal DOM and remote PTY shell variable");
+  }
   if (process.env.SSH_DESKTOP_FILE_UI === "1") {
     await invoke("sftp_create_dir", { sessionId: first, path: fileUiDir });
     localFileUiDir = mkdtempSync(path.join(os.tmpdir(), "ssh-echo-file-ui-"));
@@ -326,7 +345,9 @@ try {
   if (page && !page.isClosed()) {
     await within(page.screenshot({ path: "test-results/desktop-failure.png" }), 5000, "failure screenshot timed out").catch(() => {});
   }
-  throw error;
+  // Playwright errors can carry an accessibility snapshot with password fields.
+  // Preserve the diagnostic message without serializing that attached snapshot.
+  throw new Error(error instanceof Error ? error.message : String(error));
 } finally {
   if (page && !page.isClosed()) {
     await within(

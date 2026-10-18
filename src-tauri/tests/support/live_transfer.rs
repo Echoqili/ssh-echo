@@ -110,3 +110,42 @@ pub async fn concurrent(app: &tauri::App, sessions: &[String]) -> Result<(), Str
     println!("PASS: {} real sessions execute commands and SFTP concurrently ({}ms)", sessions.len(), started.elapsed().as_millis());
     Ok(())
 }
+
+/// Sustained low-rate SSH and SFTP correctness check, not a capacity benchmark.
+pub async fn soak(app: &tauri::App, sessions: &[String], root: &str, seconds: u64) -> Result<(), String> {
+    check_root(root)?;
+    sftp::sftp_create_dir(app.state(), sessions[0].clone(), root.into()).await.map_err(|e| e.to_string())?;
+    let started = Instant::now();
+    let deadline = started + std::time::Duration::from_secs(seconds);
+    let mut cycles = 0u64;
+    let mut report_at = 0u64;
+    println!("INFO: starting {seconds}-second four-session SSH/SFTP soak; sandbox {root}");
+    while Instant::now() < deadline {
+        let results = futures::future::join_all(sessions.iter().enumerate().map(|(index, id)| async move {
+            let marker = format!("soak-{cycles}-{index}");
+            let payload: Vec<u8> = (0..16 * 1024).map(|byte| ((byte + cycles as usize + index) % 256) as u8).collect();
+            let path = format!("{root}/soak-{index}.bin");
+            let file_check = async {
+                sftp::sftp_write_file(app.state(), id.clone(), path.clone(), payload.clone()).await.map_err(|e| e.to_string())?;
+                let actual = sftp::sftp_read_file(app.state(), id.clone(), path).await.map_err(|e| e.to_string())?;
+                if actual != payload { return Err("soak byte mismatch".to_string()); }
+                Ok::<_, String>(())
+            };
+            let (command, file) = tokio::join!(ssh::ssh_execute(app.state(), id.clone(), format!("printf {marker}")), file_check);
+            let command = command.map_err(|e| e.to_string())?;
+            if command.stdout != marker || command.exit_code != 0 { return Err("soak command mismatch".into()); }
+            file
+        })).await;
+        for result in results { result?; }
+        cycles += 1;
+        let elapsed = started.elapsed().as_secs();
+        if elapsed >= report_at {
+            println!("INFO: soak elapsed={elapsed}s cycles={cycles} sessions={} byte_checks={}", sessions.len(), cycles * sessions.len() as u64);
+            report_at = elapsed + 60;
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(5).min(deadline.saturating_duration_since(Instant::now()))).await;
+    }
+    cleanup(app, &sessions[0], root).await?;
+    println!("PASS: {}-second soak, {cycles} cycles, {} verified 16 KiB writes/reads and commands; sandbox removed", started.elapsed().as_secs(), cycles * sessions.len() as u64);
+    Ok(())
+}

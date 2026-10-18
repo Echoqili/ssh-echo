@@ -639,6 +639,93 @@ mod live_transport_tests {
     use super::*;
 
     #[tokio::test]
+    async fn abrupt_transport_loss_is_isolated_and_auth_failure_can_be_retried() {
+        struct Server;
+        impl russh::server::Handler for Server {
+            type Error = russh::Error;
+            async fn auth_password(&mut self, _: &str, password: &str) -> std::result::Result<russh::server::Auth, Self::Error> {
+                Ok(if password == "test-only" { russh::server::Auth::Accept }
+                    else { russh::server::Auth::Reject { proceed_with_methods: None } })
+            }
+            async fn channel_open_session(&mut self, _: Channel<russh::server::Msg>, _: &mut russh::server::Session) -> std::result::Result<bool, Self::Error> {
+                Ok(true)
+            }
+            async fn exec_request(&mut self, id: russh::ChannelId, command: &[u8], session: &mut russh::server::Session) -> std::result::Result<(), Self::Error> {
+                session.channel_success(id)?;
+                session.data(id, russh::CryptoVec::from_slice(command))?;
+                session.exit_status_request(id, 0)?;
+                session.eof(id)?;
+                session.close(id)?;
+                Ok(())
+            }
+        }
+        struct AbortOnDrop(tokio::task::AbortHandle);
+        impl Drop for AbortOnDrop { fn drop(&mut self) { self.0.abort(); } }
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let server_address = listener.local_addr().unwrap();
+        let mut config = russh::server::Config::default();
+        config.auth_rejection_time = Duration::ZERO;
+        config.keys.push(russh::keys::PrivateKey::random(&mut rand::rngs::OsRng, russh::keys::Algorithm::Ed25519).unwrap());
+        let config = Arc::new(config);
+        let server = tokio::spawn(async move {
+            let mut connections = tokio::task::JoinSet::new();
+            loop {
+                let (stream, _) = listener.accept().await.unwrap();
+                let config = config.clone();
+                connections.spawn(async move {
+                    if let Ok(session) = russh::server::run_stream(config, stream, Server).await { let _ = session.await; }
+                });
+            }
+        });
+        let _server_cleanup = AbortOnDrop(server.abort_handle());
+        // Drop just one TCP bridge to simulate network loss, never host networking.
+        let proxy_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let proxy_port = proxy_listener.local_addr().unwrap().port();
+        let (bridges, mut bridge_rx) = tokio::sync::mpsc::unbounded_channel();
+        let proxy = tokio::spawn(async move {
+            let mut connections = tokio::task::JoinSet::new();
+            loop {
+                let (mut incoming, _) = proxy_listener.accept().await.unwrap();
+                let mut outgoing = tokio::net::TcpStream::connect(server_address).await.unwrap();
+                let handle = connections.spawn(async move {
+                    let _ = tokio::io::copy_bidirectional(&mut incoming, &mut outgoing).await;
+                });
+                let _ = bridges.send(handle);
+            }
+        });
+        let _proxy_cleanup = AbortOnDrop(proxy.abort_handle());
+        tokio::time::timeout(Duration::from_secs(15), async {
+            let host: HostConfig = serde_json::from_value(serde_json::json!({
+                "name":"isolated-fault-test", "host":"127.0.0.1", "port":proxy_port,
+                "user":"test", "password":"test-only", "authMethod":"password", "timeout":2
+            })).unwrap();
+            // Only this generated loopback fixture bypasses trust persistence.
+            let mut first = SshClient::new(host.clone()).with_policy(HostKeyPolicy::NoVerify);
+            let mut second = SshClient::new(host).with_policy(HostKeyPolicy::NoVerify);
+            first.connect().await.unwrap();
+            let first_bridge = bridge_rx.recv().await.unwrap();
+            second.connect().await.unwrap();
+            let _second_bridge = bridge_rx.recv().await.unwrap();
+            assert_eq!(first.exec("before-loss").await.unwrap().stdout, "before-loss");
+            first_bridge.abort();
+            tokio::time::timeout(Duration::from_secs(2), async {
+                while !first.is_closed() { tokio::task::yield_now().await; }
+            }).await.expect("transport closure must be observable");
+            assert!(first.exec("unavailable").await.is_err());
+            assert_eq!(second.exec("independent").await.unwrap().stdout, "independent");
+            first.config.password = Some("wrong-test-only".into());
+            assert!(first.connect().await.is_err(), "wrong credentials must fail");
+            first.config.password = Some("test-only".into());
+            first.connect().await.expect("retry after authentication failure");
+            assert_eq!(first.exec("recovered").await.unwrap().stdout, "recovered");
+            assert_eq!(second.exec("still-independent").await.unwrap().stdout, "still-independent");
+            first.disconnect().await.unwrap();
+            second.disconnect().await.unwrap();
+            assert!(first.is_closed() && second.is_closed());
+        }).await.expect("fault recovery check exceeded its deadline");
+    }
+
+    #[tokio::test]
     async fn explicit_strict_policy_rejects_unknown_loopback_host() {
         struct Server;
         impl russh::server::Handler for Server {

@@ -1,11 +1,13 @@
 #!/usr/bin/env node
 // Opt-in real-key authentication checks. Only UUID-tagged temporary keys are authorized.
-import { Client } from "ssh2";
+import ssh2 from "ssh2";
+import { startTestAgent } from "./lib/test-agent.mjs";
 import { spawn, spawnSync } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { randomUUID, randomBytes, timingSafeEqual } from "node:crypto";
+const { Client, utils } = ssh2;
 
 const fixture = await readFile(new URL("./test-ssh.mjs", import.meta.url), "utf8");
 const defaultValue = (name) => fixture.match(new RegExp(`const ${name} = [^;]+ \\|\\| "([^"]+)";`))?.[1];
@@ -28,7 +30,7 @@ if (legacy) {
 const token = `ssh-echo-auth-${randomUUID()}`;
 const directory = await mkdtemp(path.join(tmpdir(), "ssh-echo-auth-"));
 const conn = new Client();
-let authorizedPath, sftp, appended = false;
+let authorizedPath, sftp, agent, appended = false;
 const call = (object, method, ...args) => new Promise((resolve, reject) => {
   const deadline = setTimeout(() => reject(new Error(`SFTP ${method} deadline exceeded`)), 15000);
   object[method](...args, (error, result) => {
@@ -82,8 +84,32 @@ try {
     });
   }
   console.log("PASS: actual Rust public-key and encrypted-private-key auth plus reconnect");
+  if (process.env.SSH_TEST_AGENT === "1") {
+    const key = utils.parseKey(await readFile(keys[0].file));
+    if (key instanceof Error || key.type !== "ssh-ed25519") throw new Error("Could not parse temporary agent identity");
+    const address = process.platform === "win32" ? `\\\\.\\pipe\\ssh-echo-agent-${randomUUID()}` : path.join(directory, "agent.sock");
+    agent = await startTestAgent({ address, publicKey: key.getPublicSSH(), sign: data => key.sign(data) });
+    const executable = process.env.SSH_TEST_BINARY;
+    const args = executable ? [] : ["test", "--manifest-path", "src-tauri/Cargo.toml", "--test", "ssh_live", "--offline", "--locked"];
+    const env = {
+      SSH_TEST_HOST: host, SSH_TEST_PORT: String(port), SSH_TEST_USER: username,
+      SSH_TEST_PASSWORD: password, SSH_TEST_AUTH_METHOD: "agent", SSH_TEST_AUTH_ONLY: "1",
+      SSH_TEST_IDENTITY_FILE: "", SSH_TEST_IDENTITY_PASSPHRASE: "", SSH_AUTH_SOCK: address,
+      SSH_TEST_PROXY_JUMP: "none",
+    };
+    await run(executable || "cargo", args, env);
+    if (agent.stats.signatures < 2) throw new Error("Agent must sign both connection and reconnect");
+    console.log("PASS: Rust Agent authentication and reconnect through isolated temporary agent");
+    const signatures = agent.stats.signatures;
+    const jumpHost = host.includes(":") ? `[${host}]` : host;
+    await run(executable || "cargo", args, { ...env, SSH_TEST_PROXY_JUMP: `${username}@${jumpHost}:${port}` });
+    if (agent.stats.signatures - signatures < 4) throw new Error("Both jump and target must authenticate through the agent on reconnect");
+    console.log("PASS: real remote ProxyJump and reconnect via test server back to the same host; independent hop machines not covered");
+  }
 } finally {
   try {
+    let agentCloseError;
+    try { await agent?.close(); } catch (error) { agentCloseError = error; }
     if (appended) {
       // Revoke only this run's line ranges in place. Never rewrite/truncate the
       // user's whole file; preserve every other byte and append offset.
@@ -114,6 +140,7 @@ with open(p, 'r+b', buffering=0) as f:
         throw error;
       }
     }
+    if (agentCloseError) throw agentCloseError;
   } finally {
     sftp?.end();
     conn.destroy();
