@@ -14,9 +14,6 @@ src-tauri/gen/
 src-tauri/WixTools/
 src-tauri/.cargo/
 
-# Tauri build cache
-src-tauri/target/
-
 # IDE
 .idea/
 .vscode/
