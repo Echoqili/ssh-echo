@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
-import { ArrowLeft, Sun, Moon, Monitor, Languages, Terminal, Shield, Activity, FolderOpen, Check, Network, ShieldCheck, RefreshCcw } from "lucide-react";
+import { ArrowLeft, Sun, Moon, Monitor, Languages, Terminal, Shield, Activity, FolderOpen, Check, Network, ShieldCheck, RefreshCcw, BookOpen } from "lucide-react";
 import { useThemeStore, type Theme } from "@/stores/themeStore";
 import { cn } from "@/lib/utils";
 import { isEnabled, setEnabled, getSentryDsn, setSentryDsn } from "@/lib/telemetry";
@@ -9,6 +9,7 @@ import { configApi, type AppConfig } from "@/lib/tauri";
 import { TERMINAL_THEMES, type TerminalThemeName } from "@/lib/terminalThemes";
 import { KnownHostsPanel } from "@/components/Settings/KnownHostsPanel";
 import { UpdaterPanel } from "@/components/Settings/UpdaterPanel";
+import { UserGuide } from "@/components/Settings/UserGuide";
 
 /**
  * 设置页 - 极简分栏
@@ -18,7 +19,7 @@ import { UpdaterPanel } from "@/components/Settings/UpdaterPanel";
 export function SettingsPage() {
   const { t, i18n } = useTranslation();
   const { theme, setTheme, terminalTheme, setTerminalTheme } = useThemeStore();
-  const [section, setSection] = useState<"appearance" | "terminal" | "ssh" | "security" | "about">(
+  const [section, setSection] = useState<"appearance" | "terminal" | "ssh" | "security" | "guide" | "about">(
     "appearance"
   );
 
@@ -27,6 +28,7 @@ export function SettingsPage() {
     { id: "terminal" as const, icon: Terminal, label: t("settings.terminal") },
     { id: "ssh" as const, icon: Network, label: t("settings.ssh") },
     { id: "security" as const, icon: Shield, label: t("settings.security") },
+    { id: "guide" as const, icon: BookOpen, label: t("settings.userGuide") },
     { id: "about" as const, icon: RefreshCcw, label: t("settings.about") },
   ];
 
@@ -45,6 +47,7 @@ export function SettingsPage() {
           <button
             key={s.id}
             onClick={() => setSection(s.id)}
+            aria-current={section === s.id ? "page" : undefined}
             className={cn(
               "flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm transition-colors",
               section === s.id ? "bg-accent" : "hover:bg-accent/50"
@@ -57,7 +60,7 @@ export function SettingsPage() {
       </div>
 
       {/* Content */}
-      <div className="flex-1 overflow-y-auto p-6">
+      <div className="min-w-0 flex-1 overflow-y-auto p-6">
         <div className="mx-auto max-w-2xl space-y-6">
           {section === "appearance" && (
             <>
@@ -234,24 +237,26 @@ export function SettingsPage() {
               title={
                 <span className="flex items-center gap-2">
                   <FolderOpen className="h-4 w-4" />
-                  日志
+                  {t("settings.logs")}
                 </span>
               }
             >
               <div className="space-y-2 text-sm">
                 <p className="text-xs text-muted-foreground">
-                  应用日志按天轮转写入系统日志目录，可用于排查问题。
+                  {t("settings.logsHint")}
                 </p>
                 <button
                   onClick={() => configApi.openLogDir()}
                   className="inline-flex h-9 items-center gap-2 rounded-md border bg-background px-3 text-sm hover:bg-accent"
                 >
                   <FolderOpen className="h-3.5 w-3.5" />
-                  查看日志目录
+                  {t("settings.openLogDir")}
                 </button>
               </div>
             </Section>
           )}
+
+          {section === "guide" && <UserGuide />}
 
           {section === "about" && (
             <Section

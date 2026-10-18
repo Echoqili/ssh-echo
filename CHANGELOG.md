@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Enable native persistent credential backends and apply explicit host-key policy.
 
 ### Added
+- Offline Chinese/English user guide in Settings, with expandable chapters, keyboard shortcuts and troubleshooting steps.
 - Native Windows frontend/IPC SSH tests, remote transfer/authentication/stability checks, and isolated credential tests.
 - Real TCP fault isolation, temporary Agent/remote ProxyJump acceptance, and configurable four-session soak with process sampling.
 - Manual native three-platform candidate workflows, binary-size gate, checksums and tracked Cargo dependency lock.

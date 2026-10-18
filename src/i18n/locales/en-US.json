@@ -639,7 +639,64 @@
     "stop": "Stop",
     "speed": "4x"
   },
+  "userGuide": {
+    "title": "SSH ECHO User Guide",
+    "offline": "Available offline",
+    "description": "Expand a chapter for help with your first connection and everyday tasks. This guide is bundled with the app and needs no internet connection.",
+    "quickStart": {
+      "title": "Quick start",
+      "connection": { "title": "Create a connection", "body": "On Home, choose New connection and enter a name, host address, port and username. SSH commonly uses port 22; use the details supplied by your server administrator." },
+      "authentication": { "title": "Choose authentication", "body": "For password authentication, enter the server account password. For public-key authentication, enter the local private-key path and ensure its public key is authorized on the server. Start your SSH Agent and load the key before choosing Agent authentication; passphrase-protected keys can also be loaded into the Agent first." },
+      "trust": { "title": "Verify the server identity", "body": "Confirm the server host-key fingerprint with its administrator before your first connection. The app records the first host public key; after connecting, review and compare it under Settings → Security → Known hosts." },
+      "vault": { "title": "Save to the connection vault if needed", "body": "When Save to encrypted vault is selected, set a master password on first use and use it to unlock the vault later. This protects your local connections and is separate from your server password; keep it safe. Home also supports encrypted connection import and export." },
+      "open": { "title": "Connect and start working", "body": "Choose Connect and wait for the remote prompt before typing commands. Later, open saved connections from Home or select an existing session in Terminal and Files." }
+    },
+    "terminal": {
+      "title": "Terminal and shortcuts",
+      "tabs": { "title": "Manage multiple sessions", "body": "Open more connections and select their terminal tabs to switch sessions. Drag tabs to reorder them, or use the context menu to close other tabs or those to the right. Review the confirmation when closing a connected tab." },
+      "split": { "title": "Use split views", "body": "Use the side-by-side or stacked split button in the terminal toolbar, choose another session, and drag the divider to resize the panes. Layout and tab changes preserve terminal content; closing a session ends its connection." }
+    },
+    "shortcuts": {
+      "title": "Keyboard shortcuts", "keys": "Shortcut", "action": "Action",
+      "hint": "Use Ctrl on Windows/Linux and ⌘ on macOS. Tab shortcuts apply on the Terminal page and are skipped while an input, terminal input area or editable text has focus. Use tabs or the toolbar in that case.",
+      "palette": "Open the command palette to find pages and sessions", "newTab": "Open a new connection tab", "closeTab": "Close the active tab (confirmation when connected)", "nextTab": "Switch to the next tab", "previousTab": "Switch to the previous tab", "selectTab": "Switch to tab 1 through 9"
+    },
+    "files": {
+      "title": "File transfers",
+      "upload": { "title": "Upload files", "body": "Open Files, select a connected SSH session and destination directory, then choose Upload to pick a local file. Ensure the directory is writable and follow the prompts for existing files." },
+      "download": { "title": "Download files", "body": "Select a remote file and choose Download. Pick the local destination in the system save dialog and wait for the transfer to complete before opening the file." },
+      "pause": { "title": "Pause and resume", "body": "Pause a transfer and wait until it is marked paused before resuming. The app checks the partial file's length and existing content. If verification fails or the file has changed, review and back up or move the mismatched partial file before selecting the file again to start a new transfer." },
+      "partial": { "title": "Cancelled or failed transfers", "body": "Cancelling stops further transfer and preserves the partial file; it does not mean the file is complete. Read the task error after a failure. Check the source, destination and free space before retrying, and take care with existing files." }
+    },
+    "tools": {
+      "title": "Everyday tools",
+      "database": { "title": "Databases", "body": "Add a connection for a supported database type and enter its address, port and credentials. Once connected, browse data and run queries. Check the active database before executing writes or deletes." },
+      "docker": { "title": "Docker", "body": "Select an SSH session to inspect remote containers and use the available management actions. Docker must be installed on the server and accessible to your account." },
+      "forward": { "title": "Port forwarding", "body": "Select an SSH session and create a local, remote or dynamic forward using the requested bind address and destination. Use a local loopback bind address for access limited to your computer, and stop the forward when finished." },
+      "monitor": { "title": "System monitoring", "body": "Select an SSH session to view remote CPU, memory, disk and network information. Collection depends on the commands and permissions available on that system." },
+      "batch": { "title": "Batch execution", "body": "Select the target sessions and enter a command. Check every target before running it and review each session's result afterwards." },
+      "snippets": { "title": "Command snippets", "body": "Save frequently used commands to find and reuse later. Check their parameters and the active session before executing them on another server." },
+      "keys": { "title": "SSH keys", "body": "Generate or manage SSH keys on the Keys page, and give the public key to your server administrator for authorization. Keep the private key on your computer; do not send it in place of the public key." },
+      "audit": { "title": "Audit and recordings", "body": "Review operation records and terminal recordings on Audit. Start recording from the terminal toolbar when needed, stop when finished, and inspect the result. Check for sensitive content before sharing." },
+      "mcp": { "title": "MCP", "body": "Review service status and available tools on the MCP page, select a session and supply the required parameters. Tools can perform remote operations, so verify the target and parameters first." }
+    },
+    "settings": {
+      "title": "Settings and security",
+      "appearance": { "title": "Appearance and language", "body": "Use Settings → Appearance to change the app theme or language, and Settings → Terminal for terminal color schemes. This guide follows the selected language." },
+      "security": { "title": "Host records and passwords", "body": "Review known host fingerprints in Settings → Security. Your vault master password and server login password have different purposes. Verify unexpected host-key changes with the administrator before changing saved records." },
+      "updates": { "title": "Version and updates", "body": "Settings → About shows the current version and update status. Use the supplied installer to update unsigned candidates manually, and keep any connection backups you need." }
+    },
+    "troubleshooting": {
+      "title": "Troubleshooting",
+      "timeout": { "title": "Connection timeout", "body": "Check that the server is running, its address and port are correct, and your network, VPN and firewall allow access to SSH. Retry once the service is reachable." },
+      "authentication": { "title": "Authentication failed", "body": "Check the username and authentication method. Verify the account password, or the private-key path and server authorization. For Agent authentication, ensure the Agent is running and the matching key is loaded." },
+      "hostKey": { "title": "Host-key mismatch", "body": "Ask the administrator whether the server was reinstalled or its key changed, then verify the new fingerprint. Only then handle the old record in Settings → Security → Known hosts; do not remove trust records simply to dismiss an error." },
+      "capacity": { "title": "Permission denied or storage full", "body": "Check destination permissions and available space on the remote side for uploads or the local side for downloads. Free space and retry the transfer; partial data may already exist, so confirm the destination before overwriting or restarting." },
+      "logs": { "title": "Find application logs", "body": "Go to Settings → Security → Logs and choose Open log directory. When reporting an issue, include its time, steps and error message. Remove passwords, tokens, private keys and other sensitive information before sharing logs." }
+    }
+  },
   "settings": {
+    "userGuide": "User guide",
     "title": "Settings",
     "appearance": "Appearance",
     "theme": "Theme",
