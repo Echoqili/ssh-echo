@@ -31,7 +31,22 @@
 
 新增可配置 `SSH_TEST_SOAK_SECS`：四条真实会话每轮并发执行命令并各写入/读取校验 16 KiB，轮次之间等待 5 秒，只用 UUID 沙箱。Windows 包装脚本每 10 秒采样本次测试进程的工作集、私有字节、句柄、线程和 CPU；检查非零退出码与实际完成时长，不把仅认证或短时退出误报为长测成功。
 
-复跑：先构建 `cargo test --manifest-path src-tauri/Cargo.toml --test ssh_live --offline --locked --no-run`，再运行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/test-stability-live.ps1 -DurationSeconds 1800 -RemoteRoot /dev/shm`。过程记录位于本机 `.dbg/stability-0c709529-4698-488c-b49b-97a30ebdb43f/`。完整长测结果在结束后追加。
+复跑：先构建 `cargo test --manifest-path src-tauri/Cargo.toml --test ssh_live --offline --locked --no-run`，再运行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/test-stability-live.ps1 -DurationSeconds 1800 -RemoteRoot /dev/shm`。过程记录位于本机 `.dbg/stability-0c709529-4698-488c-b49b-97a30ebdb43f/`，含 stdout、stderr、逐次资源采样和 summary.json；原始记录不纳入代码提交。
+
+### 完整长测结果
+
+包装脚本退出 **0**，stderr **0 字节**。真实四会话负载持续 **1800 秒**，完成 **347 轮**、**1388 次 16 KiB 写入/读取逐字节校验**和对应 SSH 命令检查，UUID 沙箱成功删除。随后 SFTP 列表/读取（188 ms 单次样本）、PTY 启动/尺寸/输入/输出、12 秒空闲、重连后的命令与 PTY、断开事件、另一会话独立性及最终会话注册信息清理全部通过。
+
+采样共 **183 次**，覆盖约 **1823.7 秒**（含准备和收尾），只观察本次无窗口 Rust 测试进程。以下区间从进程启动 30 秒后的第一个样本开始，避免将加载前样本与稳定负载混淆：
+
+| 指标 | 首个样本 | 最后样本 | 此区间最小—最大 |
+| --- | ---: | ---: | --- |
+| 工作集（字节） | 28,401,664 | 31,305,728 | 28,360,704—31,305,728 |
+| 私有内存（字节） | 9,871,360 | 13,795,328 | 9,871,360—13,795,328 |
+| 句柄数 | 314 | 311 | 311—314 |
+| 线程数 | 43 | 42 | 42—46 |
+
+最后累计 CPU 时间 **37.64 秒**。本轮没有句柄/线程持续增长或功能错误；内存较早期样本增加，未做堆剖析，不能由半小时低频负载断言不存在长期泄漏。该结果不覆盖桌面 WebView2 的持续资源占用、容量压测或真实测试机网络/SSH 服务中断；本轮断流注入仅对本机自建 TCP/SSH 测试连接执行。
 
 ## Windows 候选修订
 
@@ -48,13 +63,15 @@
 
 用户明确允许升级后，对 `E:\download\SSH ECHO` 执行 NSIS 静默升级，安装器退出 **0**。升级前的 `1.1.5` 可执行文件、卸载器及安装注册信息已备份并核对 SHA-256，本机备份目录为 `.dbg/installed-1.1.5-backup-2168fa5a-5c10-4ff1-8026-1675bc009d92/`，仍保留供回退。
 
+备份 `ssh-echo.exe` SHA-256：`E79B19513F628150F450251E18098544F556E916B897F1D5372ECD2A10605DE1`；`uninstall.exe`：`20FE59CC1B1F13503989B530FC636B5B25283769769BC9E58CF8460CBB20FBB5`。
+
 - HKCU 卸载注册项的版本为 **1.1.6**、安装目录正确，卸载器存在。
 - 安装后可执行文件产品版本 **1.1.6**，大小 **13,212,160** 字节；SHA-256 为 `02D6B56DE661551C5A0556B31CA6F2D47C2315941566619754CA968640DD3F4C`。
 - 使用独立临时 WebView2 目录启动安装后的程序，8 秒观察后仍存活，窗口标题 `SSH ECHO`、主窗口句柄非零；该样本工作集 **31,444,992** 字节、**326** 个句柄。只结束本次启动的进程树，保留升级安装。
 
 安装版与未打包 exe 的哈希不同：仅三个字节由 `__TAURI_BUNDLE_TYPE_VAR_UNK` 变为 `__TAURI_BUNDLE_TYPE_VAR_NSS`，是 Tauri 写入的包类型；映射见 [Tauri 源码](https://github.com/tauri-apps/tauri/blob/dev/crates/tauri-utils/src/platform.rs)。新增 `scripts/check-installed-binary.mjs`，仅接受完全相同的非空文件，或唯一上述标记发生此精确替换且其余全部字节相同。实际安装文件通过该检查。测试覆盖额外字节变动、意外标签、截断、缺失/歧义标记的拒绝，纳入两条工作流。该检查不等同于代码签名。
 
-本轮完成现有安装 **1.1.5 → 1.1.6 升级与启动**。没有隔离 Windows 环境，干净安装及卸载仍未验收；未卸载用户现有安装。
+本轮完成现有安装 **1.1.5 → 1.1.6 升级与启动**。`Get-AuthenticodeSignature` 对安装器和安装后的程序均返回 `NotSigned`，与未签名候选说明一致。没有隔离 Windows 环境，干净安装及卸载仍未验收；未卸载用户现有安装。
 
 ## 远端 CI
 
