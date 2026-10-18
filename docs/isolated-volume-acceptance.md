@@ -39,3 +39,19 @@
 最终成功记录：本机 `.dbg/volume-recovery-43a299ec-0118-471d-8a0d-c483b2392360/`，`summary.json` 中 `passed`、`cleanupComplete` 均为 true；镜像 ID 为 `sha256:e1f77fb27ba7b94dec82ba8d6555f40ebef27ea8875620aa5372fce423353d1d`。原始日志留在本机，不包含临时密码。
 
 Rust **81 项单元测试通过、1 项钥匙串测试按默认配置忽略**，基础集成 **4/4**，ESLint 通过。Linux 手动 CI 已加入同一实测门禁，平台 runner 的实际执行结果仍需另行审核。
+
+修复提交 `23603a0` 已推送至 main，已触发包含 Linux 实测门禁的 [CI 39096321885](https://github.com/Echoqili/ssh-echo/actions/runs/39096321885)，目前排队，未计为跨平台通过。
+
+## 修复候选与现有安装
+
+本轮重新构建 1.1.6 未签名 Windows NSIS 候选，版本号未用于正式发布。TypeScript/Vite 构建通过，Rust release 构建与 NSIS 打包通过，exe 低于 128 MiB 门禁。本表取代前轮报告中的同名本机构件校验和，前轮数值保留为历史证据。
+
+| 文件 | 字节 | SHA-256 |
+| --- | ---: | --- |
+| `src-tauri/target/x86_64-pc-windows-msvc/release/ssh-echo.exe` | 13,214,208 | `F4A82379041F04DC3E1438A5979B836B353FF9B2A037A213E68A63B91A556A57` |
+| `src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/SSH ECHO_1.1.6_x64-setup.exe` | 5,029,589 | `7E878F906AE5073C2BDB68F85AC8111C79164C033F6A938A1CDE305CBBAF9CAA` |
+| `E:\download\SSH ECHO\ssh-echo.exe` | 13,214,208 | `278E2265BC4E8A0BDF1642654EFE155D5E9B35AEA2D9A90427088D2FD984BB54` |
+
+沿用用户已批准的现有安装升级授权，安装器退出 0，注册版本/目录正确；安装文件通过 `check-installed-binary.mjs` 全量字节检查，仅有已知 NSIS 三字节包类型标记差异。启动安装后的程序，8 秒后主窗口标题为 SSH ECHO、句柄非零、产品版本 1.1.6，随后仅结束本次启动的进程树并清理该临时 WebView2 目录。该次主进程样本工作集 78,671,872 字节、619 个句柄，不作为跨构建性能比较。
+
+更新前的 1.1.6 文件及安装元数据已备份、核对哈希，保留在本机 `.dbg/installed-1.1.6-before-enospc-1ee77c34-2d81-43b1-b5f5-acc822e7236a/`；此前 1.1.5 备份也保留。隔离 Windows 干净安装/卸载、独立多机拓扑、三平台实际 runner 结果及签名发布继续待验收。
