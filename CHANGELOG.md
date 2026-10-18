@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Expand the offline Settings user guide: new navigation/command-palette chapter, plus entries for multi-source import, terminal history and links, file browsing, saved queries and result export, tunnel verification, batch rollback preparation, snippet insertion, idle-disconnect recovery and the concrete built-in MCP tool list. Add a cross-chapter search box that filters entries by title, steps, examples and notes.
+
 ## [1.1.6] - Candidate 2026-10-15
 
 ### Fixed

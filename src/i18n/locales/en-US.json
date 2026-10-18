@@ -642,57 +642,710 @@
   "userGuide": {
     "title": "SSH ECHO User Guide",
     "offline": "Available offline",
-    "description": "Expand a chapter for help with your first connection and everyday tasks. This guide is bundled with the app and needs no internet connection.",
+    "description": "Follow task-based steps, worked examples and checks from your first connection through daily operations. Replace the documentation address 192.0.2.10 with your server. SSH accounts, database accounts and local paths serve different purposes. This manual is bundled with the app and remains readable offline.",
+    "labels": {
+      "example": "Worked example",
+      "result": "Check the result",
+      "note": "Notes and limitations"
+    },
+    "searchPlaceholder": "Search the guide, e.g. resume, forwarding, alerts",
+    "searchHint": "Type a keyword to search steps, examples and notes across chapters; matches expand automatically.",
+    "searchResults": "{{count}} matching entries shown; only relevant chapters and entries are listed.",
+    "searchEmpty": "No matching entry. Try a shorter keyword such as forwarding, key or recording.",
+    "shortcuts": {
+      "title": "Keyboard shortcuts",
+      "keys": "Shortcut",
+      "action": "Action",
+      "hint": "Use Ctrl on Windows/Linux and ⌘ on macOS. Tab shortcuts apply on the Terminal page and are skipped while an input, terminal input area or editable text has focus. Use tabs or the toolbar in that case.",
+      "palette": "Open the command palette to find pages and sessions",
+      "newTab": "Open a new connection tab",
+      "closeTab": "Close the active tab (confirmation when connected)",
+      "nextTab": "Switch to the next tab",
+      "previousTab": "Switch to the previous tab",
+      "selectTab": "Switch to tab 1 through 9"
+    },
     "quickStart": {
       "title": "Quick start",
-      "connection": { "title": "Create a connection", "body": "On Home, choose New connection and enter a name, host address, port and username. SSH commonly uses port 22; use the details supplied by your server administrator." },
-      "authentication": { "title": "Choose authentication", "body": "For password authentication, enter the server account password. For public-key authentication, enter the local private-key path and ensure its public key is authorized on the server. Start your SSH Agent and load the key before choosing Agent authentication; passphrase-protected keys can also be loaded into the Agent first." },
-      "trust": { "title": "Verify the server identity", "body": "Confirm the server host-key fingerprint with its administrator before your first connection. The app records the first host public key; after connecting, review and compare it under Settings → Security → Known hosts." },
-      "vault": { "title": "Save to the connection vault if needed", "body": "When Save to encrypted vault is selected, set a master password on first use and use it to unlock the vault later. This protects your local connections and is separate from your server password; keep it safe. Home also supports encrypted connection import and export." },
-      "open": { "title": "Connect and start working", "body": "Choose Connect and wait for the remote prompt before typing commands. Later, open saved connections from Home or select an existing session in Terminal and Files." }
+      "connection": {
+        "title": "Create a connection",
+        "body": "Have an SSH server running and obtain its address, port and login account from its administrator. SSH ECHO does not create remote accounts or enable the SSH service.",
+        "steps": [
+          "On Home, choose New connection and give it a recognizable name such as Test server.",
+          "Enter the host, port and username. The host field accepts an IP address or domain without ssh://, a username or a port suffix. Enter the port separately; the default is 22."
+        ],
+        "example": "Host: 192.0.2.10\nPort: 22\nUsername: deploy\nAuthentication: Password (obtain it from your administrator)"
+      },
+      "authentication": {
+        "title": "Choose authentication",
+        "body": "Match the method already configured on the server.",
+        "steps": [
+          "For a password, select Password and enter the remote account password, not the app vault master password.",
+          "For a key, select Public key and enter the full local private-key path. For SSH Agent, configure a compatible operating-system agent and load the key before choosing that method."
+        ],
+        "note": "A .pub file is a public key, not a private key. The connection form has no key-passphrase field; a compatible agent can unlock an encrypted key before Agent authentication."
+      },
+      "trust": {
+        "title": "Verify the server identity",
+        "body": "A server host key identifies the machine. It is different from your personal login key.",
+        "steps": [
+          "Before the first connection, verify the address and host-key fingerprint with the administrator, especially on unfamiliar networks.",
+          "After connecting, review the entry under Settings → Security → Known hosts. If a later connection reports a changed key, stop and verify the change with the administrator."
+        ],
+        "note": "Trust on first use (TOFU) records the first key automatically. There is no first-key approval dialog. Do not delete a known-host entry just to suppress a warning."
+      },
+      "vault": {
+        "title": "Decide whether to save",
+        "body": "Use a temporary connection or save it in the encrypted connection vault for reuse.",
+        "steps": [
+          "To save connections, create or unlock the vault and keep its master password somewhere recoverable.",
+          "Enable saving in the connection dialog and supply the required master password. Skip saving for a temporary session."
+        ],
+        "note": "The master password protects locally saved data and is not sent to the SSH server. Your server password cannot unlock a forgotten vault password. Export important connections in advance."
+      },
+      "open": {
+        "title": "Connect and check the session",
+        "body": "Check the target and account before connecting. These read-only commands are for Linux and other POSIX systems.",
+        "steps": [
+          "Choose Connect and wait for the terminal prompt.",
+          "Enter the example commands and press Enter. Confirm the hostname, account and directory. Return Home to open Files or Docker for this session."
+        ],
+        "example": "hostname\nwhoami\npwd",
+        "result": "A new terminal tab appears, the commands return information from the intended server, and further commands can be entered. A connection toast alone does not establish that the remote shell is usable."
+      }
+    },
+    "navigation": {
+      "title": "Interface navigation and command palette",
+      "sidebar": {
+        "title": "Learn the sidebar and page layout",
+        "body": "The left sidebar is the global navigation for every feature page; the bottom status bar shows live application state.",
+        "steps": [
+          "From top to bottom the sidebar lists: Home (connections), Terminal, Files, Databases, Docker, Port forwarding, Monitor, MCP, Batch execution, Snippets, Keys, Audit and Settings.",
+          "Open a page by clicking its entry; pages that depend on a remote session (Files, Docker, Monitor and others) require selecting a live session inside the page.",
+          "When you cannot remember where a feature lives, search for it by name with the command palette (next entry)."
+        ],
+        "result": "The current page is highlighted in the sidebar; session-bound pages show the bound session name — verify it before acting."
+      },
+      "palette": {
+        "title": "Jump quickly with the command palette",
+        "body": "The command palette is the fastest way to navigate pages, launch sessions and run common actions.",
+        "steps": [
+          "Press Ctrl / ⌘ + K to open the palette and type a keyword to filter, such as docker or batch.",
+          "Choose a page name to jump there; choose a saved connection to start a session without visiting Home.",
+          "Press Esc or click outside the panel to close it."
+        ],
+        "example": "Ctrl + K → type monitor → Enter → jump to the Monitor page",
+        "note": "Results mix pages, saved connections and other types; if an expected entry is missing, shorten the keyword and try again."
+      },
+      "statusBar": {
+        "title": "Read the bottom status bar",
+        "body": "The status bar summarizes sessions, encryption and version information — check it first when troubleshooting or reporting problems.",
+        "steps": [
+          "Check the active session count; when it is zero, session-bound pages have nothing to select.",
+          "Check the encryption and telemetry indicators: local data is stored encrypted and the app collects no telemetry.",
+          "The right side shows the current time and app version; quote the version number in bug reports."
+        ]
+      },
+      "home": {
+        "title": "Home: the hub for connections",
+        "body": "Home manages saved connections, favorites and groups, and is the starting point for every session.",
+        "steps": [
+          "Use the search box to filter by connection name, host, username or tag; open the favorites filter to see frequently used connections.",
+          "Connection cards offer edit, duplicate and delete actions; use New connection to add more.",
+          "After a session starts the card shows it is online and links directly to Files, Docker and other pages."
+        ],
+        "result": "Search, groups and favorites together locate the right server among dozens of saved connections; verify host and account before connecting to avoid production mistakes."
+      }
+    },
+    "connections": {
+      "title": "Connections, authentication and backups",
+      "password": {
+        "title": "Password login and reconnecting",
+        "body": "A saved connection is configuration; a live session is a currently established connection.",
+        "steps": [
+          "Find the saved connection on Home, unlock the vault if needed, and verify its host, port and username before connecting.",
+          "After a password change, edit the saved connection and reconnect. Reopening an old terminal tab does not update credentials.",
+          "For authentication failures, check account lockout and whether the server permits password authentication before retrying."
+        ],
+        "note": "The form is not a complete interactive authentication client for additional challenges. Closing the app ends live connections; saved settings do not keep sessions running."
+      },
+      "key": {
+        "title": "Use a private key or SSH Agent",
+        "body": "Keep your private key local and have its matching public key authorized on the server. Importing a key record does not change the server.",
+        "steps": [
+          "Ask the administrator to authorize the matching public key for the exact target username.",
+          "For direct key authentication enter the full local path, for example C:\\Users\\alice\\.ssh\\id_ed25519 on Windows. Do not use a remote path or a .pub file.",
+          "For Agent authentication, first confirm in an external terminal that a compatible agent can list its identities, then select Agent in the form. Use another configured method if the agent is unavailable."
+        ],
+        "note": "A key parsing test only checks a local file, not server acceptance. The connection dialog does not currently expose a complete jump-host chain or private-key passphrase configuration."
+      },
+      "organize": {
+        "title": "Search, group and favorite connections",
+        "body": "Names that identify the environment help avoid connecting to the wrong system.",
+        "steps": [
+          "When saving or editing, set a connection name, comma-separated tags, a group and optionally a favorite flag.",
+          "Use Home search to narrow the list, then verify the host and account before connecting from a group or Favorites.",
+          "Distinguish saved configurations from live sessions before editing or deleting. Removing a connection entry does not uninstall anything on the server."
+        ],
+        "example": "Name: Test Web 01\nTags: test,web\nGroup: Test environment"
+      },
+      "import": {
+        "title": "Import connections from other clients",
+        "body": "If you already use another SSH or database client, scan and import instead of retyping every host.",
+        "steps": [
+          "On Home choose Import, then the multi-source dialog; DBeaver, DataGrip, MobaXterm and WinSCP are supported, or run an automatic scan of common local clients.",
+          "Review each scanned entry: verify host, port, username and authentication method against the real environment.",
+          "Test every imported connection; advanced options such as key paths, proxies and jump hosts are not fully migrated and must be completed by hand."
+        ],
+        "example": "Source: MobaXterm → 12 hosts scanned → verify ports and users → test each one → fix 2 key paths",
+        "note": "Import results depend on what the source tool saved — trust the scan output only after testing; importing does not replace manual review of critical deployments."
+      },
+      "backup": {
+        "title": "Export settings and migrate a backup",
+        "body": "Export connection files before moving to a new computer; for the import side see the previous entry.",
+        "steps": [
+          "Before migration, unlock the vault, export the connections and retain the master password needed to decrypt them.",
+          "When importing on another machine, read the merge/replace prompt and back up existing entries before choosing merge or replace.",
+          "Transfer private keys to a protected location, update their local paths in the connections, then test each connection."
+        ],
+        "note": "A connection export does not back up private-key files or the whole application. Local paths, Agent setup and network reachability must be configured on the destination machine."
+      }
     },
     "terminal": {
       "title": "Terminal and shortcuts",
-      "tabs": { "title": "Manage multiple sessions", "body": "Open more connections and select their terminal tabs to switch sessions. Drag tabs to reorder them, or use the context menu to close other tabs or those to the right. Review the confirmation when closing a connected tab." },
-      "split": { "title": "Use split views", "body": "Use the side-by-side or stacked split button in the terminal toolbar, choose another session, and drag the divider to resize the panes. Layout and tab changes preserve terminal content; closing a session ends its connection." }
-    },
-    "shortcuts": {
-      "title": "Keyboard shortcuts", "keys": "Shortcut", "action": "Action",
-      "hint": "Use Ctrl on Windows/Linux and ⌘ on macOS. Tab shortcuts apply on the Terminal page and are skipped while an input, terminal input area or editable text has focus. Use tabs or the toolbar in that case.",
-      "palette": "Open the command palette to find pages and sessions", "newTab": "Open a new connection tab", "closeTab": "Close the active tab (confirmation when connected)", "nextTab": "Switch to the next tab", "previousTab": "Switch to the previous tab", "selectTab": "Switch to tab 1 through 9"
+      "tabs": {
+        "title": "Create, switch, reorder and close tabs",
+        "body": "Each live connection has its own terminal state. Verify the target tab before entering a command.",
+        "steps": [
+          "Connect another server from Home, or use the terminal new-tab entry to return Home and connect.",
+          "Select a tab to switch sessions and verify the hostname or prompt again; drag tabs to reorder them.",
+          "Right-click a tab to close it, close others or close tabs to the right; closing a connected tab asks for confirmation first.",
+          "Reconnecting requires a new SSH connection; keep long-running tasks alive with tmux or similar tools on the server."
+        ],
+        "note": "Tab shortcuts below apply on the terminal page when focus is outside text fields and terminal input. They do not override those keys inside a remote application."
+      },
+      "history": {
+        "title": "Command history and inline suggestions",
+        "body": "The terminal records executed commands and suggests them inline while you type; history is stored encrypted on this machine and survives restarts.",
+        "steps": [
+          "Type the first characters of a command and a gray ghost-text suggestion appears from matching history.",
+          "Press → or Tab to accept the whole suggestion; keep typing and it disappears.",
+          "Press ↑ / ↓ to browse earlier commands; with no suggestion pending, Tab opens the smart completion panel, which combines local history, built-in commands and remote path suggestions."
+        ],
+        "example": "Type ssh deb → suggestion completes to ssh deploy@192.0.2.10 → press → to accept → Enter",
+        "note": "History stays on this machine, encrypted, and never leaves it; sensitive commands are recorded too, so prefer interactive prompts over plaintext passwords."
+      },
+      "split": {
+        "title": "Compare two terminals",
+        "body": "Use split view to inspect logs beside another session. Establish at least two sessions first.",
+        "steps": [
+          "Connect two sessions, open one terminal and use the split control on its toolbar.",
+          "Choose a session for the other panel, select a side-by-side or stacked layout, drag the divider to resize, and verify both targets.",
+          "Click the panel you want to control before typing. Turn split view off when finished."
+        ],
+        "result": "The original tabs remain available after leaving split view. Splitting changes the layout; it does not broadcast typed commands."
+      },
+      "search": {
+        "title": "Find terminal output",
+        "body": "Terminal search works on retained local scrollback, not log files on the server disk.",
+        "steps": [
+          "Open the search control on the terminal toolbar and enter an error phrase or request identifier.",
+          "Use previous/next match controls. For older content, read the relevant server log directly.",
+          "Before copying output into a ticket or chat, check it for passwords, tokens and connection strings."
+        ],
+        "note": "Output that has left the finite scrollback buffer cannot be recovered through search. A terminal color scheme changes display, not remote file contents."
+      },
+      "links": {
+        "title": "Open links from terminal output",
+        "body": "http/https URLs in terminal output open directly — handy for log platforms or dashboards printed by scripts.",
+        "steps": [
+          "Hover the mouse over a URL in the output; it shows an underline and a pointer cursor.",
+          "Click the link to open it in the system browser.",
+          "Check where the link came from first: terminal output can come from any script, so do not blindly sign in to the page it opens."
+        ],
+        "note": "Only complete http/https links are clickable; rejoin a link that was wrapped across lines before opening it."
+      },
+      "record": {
+        "title": "Record an operation",
+        "body": "Record a troubleshooting demonstration after removing sensitive information from the screen.",
+        "steps": [
+          "In the intended terminal, start recording from the toolbar and perform the operation.",
+          "Stop recording and check the save notification.",
+          "Open Audit → Recordings to find, play or export the saved record."
+        ],
+        "note": "Recordings may contain sensitive input and output and are not automatically redacted. Stop and verify saving before closing the app; this is not a guaranteed background audit service."
+      }
     },
     "files": {
-      "title": "File transfers",
-      "upload": { "title": "Upload files", "body": "Open Files, select a connected SSH session and destination directory, then choose Upload to pick a local file. Ensure the directory is writable and follow the prompts for existing files." },
-      "download": { "title": "Download files", "body": "Select a remote file and choose Download. Pick the local destination in the system save dialog and wait for the transfer to complete before opening the file." },
-      "pause": { "title": "Pause and resume", "body": "Pause a transfer and wait until it is marked paused before resuming. The app checks the partial file's length and existing content. If verification fails or the file has changed, review and back up or move the mismatched partial file before selecting the file again to start a new transfer." },
-      "partial": { "title": "Cancelled or failed transfers", "body": "Cancelling stops further transfer and preserves the partial file; it does not mean the file is complete. Read the task error after a failure. Check the source, destination and free space before retrying, and take care with existing files." }
+      "title": "Files and transfer recovery",
+      "browse": {
+        "title": "Browse directories and basic file operations",
+        "body": "The Files page locates remote paths through the directory tree; rename and delete act on the real server.",
+        "steps": [
+          "Use the directory tree or the path bar to reach the remote directory; press refresh to see the latest listing.",
+          "Select a file or directory to rename or delete it; deletion asks for confirmation, takes effect immediately and cannot be undone.",
+          "The list shows name, size and modification time; verify the target location before transferring to avoid overwriting."
+        ],
+        "note": "Deletion removes real files on the server — there is no recycle bin; double-check the path before working in production directories."
+      },
+      "upload": {
+        "title": "Upload a local file",
+        "body": "Uploads go from your computer to the server. Check the session and destination directory before handling an existing filename.",
+        "steps": [
+          "Open Files from the live session card on Home and use the directory tree or path bar to reach the remote destination.",
+          "Choose Upload and select local files, or drop files onto the list. Read overwrite/resume prompts for existing destinations.",
+          "Watch transferred bytes and the final task status. Refresh the directory and check filename and size; compare checksums at both ends for important files."
+        ],
+        "example": "Local file: C:\\Users\\alice\\Downloads\\report.csv\nRemote directory: /home/deploy/uploads\nRemote result: /home/deploy/uploads/report.csv",
+        "note": "This upload entry handles files, not recursive directory synchronization. A filename may appear on the server before transfer completes."
+      },
+      "download": {
+        "title": "Download and check the local disk",
+        "body": "Downloads go from server to computer. The save dialog selects the local destination independently of the remote directory.",
+        "steps": [
+          "Select a remote file, choose Download and pick the local folder and filename in the system dialog.",
+          "Check free space and write permissions on the local disk. Handle existing-file prompts without overwriting your only backup.",
+          "Wait for completion and compare file sizes. For important backups or installers, also verify a checksum from the original publisher."
+        ],
+        "note": "A file being downloaded is incomplete. Do not treat it as a full backup, run it as an installer or delete its remote source before completion."
+      },
+      "pause": {
+        "title": "Pause, resume or cancel",
+        "body": "Pausing waits for the active block to settle. Resume a paused task while it remains on the current page.",
+        "steps": [
+          "Choose Pause on a transfer and wait for Pausing to become Paused.",
+          "Choose Resume on that task. The app checks lengths and the existing prefix before continuing.",
+          "To stop, choose Cancel, wait for the task to exit and decide whether to retain the incomplete destination."
+        ],
+        "note": "Pausing does not undo writes already sent. Cancellation retains the partial destination. Do not expect the task queue to recover automatically after navigation, disconnecting or restarting the app."
+      },
+      "partial": {
+        "title": "Handle refused resumes and failed partials",
+        "body": "Resuming is safe only when the destination prefix matches the source. Equal sizes do not prove equal contents.",
+        "steps": [
+          "Read the task error and check whether the source changed or the destination belongs to another same-name file.",
+          "Inspect and back up or move a mismatched destination before selecting a new upload/download. Do not change the source just to force a resume.",
+          "Failed tasks have no dedicated Retry button. Resolve disk, permission or network issues, start from Upload/Download again and verify the completed file."
+        ],
+        "note": "A failed write can leave data beyond the confirmed progress count. Do not truncate or splice a file solely from that number, or force a rejected resume."
+      },
+      "edit": {
+        "title": "Edit text, rename and change permissions",
+        "body": "These operations modify remote files directly and do not create version history automatically.",
+        "steps": [
+          "Select the file, download a backup and use the editor for small text files.",
+          "Save changes and check the success notification. Read the discard warning when closing an editor with unsaved changes.",
+          "For renaming, verify the new path. Permissions use three octal digits, such as 600 for a private file or 700 for a private script. Recheck the selected item before deletion."
+        ],
+        "example": "600: owner can read and write\n700: owner can read, write and execute",
+        "note": "The text editor has a 1 MiB limit and is unsuitable for binary files or large logs. Do not use 777 as a universal fix; execute permission means different things for directories and files."
+      }
     },
-    "tools": {
-      "title": "Everyday tools",
-      "database": { "title": "Databases", "body": "Add a connection for a supported database type and enter its address, port and credentials. Once connected, browse data and run queries. Check the active database before executing writes or deletes." },
-      "docker": { "title": "Docker", "body": "Select an SSH session to inspect remote containers and use the available management actions. Docker must be installed on the server and accessible to your account." },
-      "forward": { "title": "Port forwarding", "body": "Select an SSH session and create a local, remote or dynamic forward using the requested bind address and destination. Use a local loopback bind address for access limited to your computer, and stop the forward when finished." },
-      "monitor": { "title": "System monitoring", "body": "Select an SSH session to view remote CPU, memory, disk and network information. Collection depends on the commands and permissions available on that system." },
-      "batch": { "title": "Batch execution", "body": "Select the target sessions and enter a command. Check every target before running it and review each session's result afterwards." },
-      "snippets": { "title": "Command snippets", "body": "Save frequently used commands to find and reuse later. Check their parameters and the active session before executing them on another server." },
-      "keys": { "title": "SSH keys", "body": "Generate or manage SSH keys on the Keys page, and give the public key to your server administrator for authorization. Keep the private key on your computer; do not send it in place of the public key." },
-      "audit": { "title": "Audit and recordings", "body": "Review operation records and terminal recordings on Audit. Start recording from the terminal toolbar when needed, stop when finished, and inspect the result. Check for sensitive content before sharing." },
-      "mcp": { "title": "MCP", "body": "Review service status and available tools on the MCP page, select a session and supply the required parameters. Tools can perform remote operations, so verify the target and parameters first." }
+    "database": {
+      "title": "Databases and SSH tunnels",
+      "connect": {
+        "title": "Create a database connection",
+        "body": "Database credentials are separate from SSH credentials. A direct connection needs database reachability from your computer.",
+        "steps": [
+          "Open Databases, create a connection, select the engine and fill in its name, host, port, username, password and database.",
+          "For SQLite, enter a full local database file path. For other engines use the actual server configuration rather than assuming its default port.",
+          "Test the connection first, then choose Connect. A successful test does not create a working connection in the page."
+        ],
+        "note": "A visible engine option does not mean the installed build enables it. Oracle requires a db-oracle build and Oracle Instant Client. The current non-SQLite form requires a username, including for Redis; check the instance account configuration."
+      },
+      "tunnel": {
+        "title": "Reach a private database over SSH",
+        "body": "If the database is reachable only from the SSH network, establish the SSH session first and use the database dialog tunnel option.",
+        "steps": [
+          "Connect from Home to an SSH server that can reach the database and keep the session online.",
+          "Create a database connection, enable the SSH tunnel and explicitly select the SSH session. Checking the box alone does not enable a tunnel.",
+          "Enter the database host and port as seen from the SSH server, then the database account credentials. Test and connect."
+        ],
+        "example": "SSH: deploy@192.0.2.10:22\nDatabase target: 127.0.0.1:3306\nDatabase user: report_reader\nDatabase: analytics",
+        "result": "Expand the database and tables, then run a read-only query to check access. Here the database is on the SSH server loopback interface.",
+        "note": "The SSH password is not the database password. For a tunnel, 127.0.0.1 means the SSH server; for a direct connection it means your own computer. Disconnecting SSH affects databases using that session."
+      },
+      "query": {
+        "title": "Run queries and export results",
+        "body": "Start with a read-only query against the intended database. Use a restricted account for production when possible.",
+        "steps": [
+          "After connecting, select a database in the tree, expand a table or open the query editor, and verify the connection name.",
+          "Type a query suitable for that engine and run it with Ctrl / ⌘ + Enter. Check columns, row counts and errors.",
+          "Back up data and narrow conditions before modification or deletion; save queries, review history or export results as needed."
+        ],
+        "example": "MySQL / PostgreSQL connectivity check:\nSELECT 1 AS connection_ok;",
+        "note": "SQL examples do not apply to all NoSQL engines. Query cancellation supports MySQL, PostgreSQL and Oscar only, and does not roll back writes already completed."
+      },
+      "saved": {
+        "title": "Save frequent queries and review history",
+        "body": "Save frequently used SQL as named queries; executed statements enter history for reuse and review.",
+        "steps": [
+          "Write the SQL in the editor and save it with a searchable name such as Slow query triage.",
+          "Load it later from the saved list, adjust database names and conditions for the current environment, then run it.",
+          "Open the history to check which statements ran and when — useful when investigating when data was modified."
+        ],
+        "note": "Saved queries are local configuration; recreate them after switching machines or include them in your export backup."
+      },
+      "results": {
+        "title": "Export query results",
+        "body": "Export result sets as CSV or JSON for reports, reconciliation or downstream systems.",
+        "steps": [
+          "After running the query choose an export format: CSV for spreadsheets, JSON for programs.",
+          "Pick a local destination in the save dialog, then open the file to verify row count and columns.",
+          "The export contains everything the query returned; check for phone numbers, tokens and other sensitive fields before sharing."
+        ],
+        "example": "SELECT id, email FROM users LIMIT 1000; → export users_sample.csv → verify 1000 rows",
+        "note": "Large result sets take longer and use more memory; narrow the query with LIMIT before exporting."
+      },
+      "er": {
+        "title": "Inspect an ER diagram",
+        "body": "ER diagrams display schema; they are not table or relationship editors.",
+        "steps": [
+          "Connect, select a database in the tree and open the ER tab.",
+          "Drag table cards, pan or zoom the canvas, and use Fit or Reset layout to arrange the view.",
+          "For missing relationships, check the selected database, schema-reading permissions and whether foreign keys actually exist."
+        ],
+        "note": "NoSQL has no ER view and Oracle ER is not implemented. Moving cards changes only the layout, not the database schema."
+      }
+    },
+    "docker": {
+      "title": "Docker containers and images",
+      "inspect": {
+        "title": "Inspect containers and logs",
+        "body": "Docker must be installed on the remote server and accessible to the SSH account.",
+        "steps": [
+          "Establish SSH, open Docker and select the session.",
+          "Refresh the Containers tab and check names, images, states and port mappings. Expand details to inspect configuration.",
+          "Open the intended container logs and compare startup errors with its state. Fetch again when newer output is needed."
+        ],
+        "note": "Logs show the most recent 200 lines, not a live stream. Ask the administrator to review Docker permissions for access errors. The page does not offer Compose, interactive exec, container creation or image pulling."
+      },
+      "operate": {
+        "title": "Start, stop, restart or delete",
+        "body": "These actions affect real remote containers and images. Verify the environment and target name first.",
+        "steps": [
+          "Select Start, Stop or Restart for the verified container, then refresh its state and check logs.",
+          "Before deleting a container, retire the workload and confirm important data is backed up or stored in persistent volumes, not only its writable layer.",
+          "In Images, check whether containers still use an image before deleting it. Read any failure message before proceeding."
+        ],
+        "note": "Deleting a container and deleting its image are different operations. A restart does not establish application health; check the service itself."
+      }
+    },
+    "forward": {
+      "title": "Port forwarding and its boundaries",
+      "local": {
+        "title": "Understand local forwarding and SOCKS5",
+        "body": "Local forwarding maps a listener on your computer to a destination reachable by SSH. Dynamic forwarding exposes SOCKS5 and requires proxy configuration in the client.",
+        "steps": [
+          "Keep SSH connected. Rule creation requires a session-bound forwarding page; check the session name in the header.",
+          "For a local forward enter the local bind address and the remote destination host/port. Use an unused fixed port, or inspect the assigned port after using port 0.",
+          "After creation, point the local client at the local listener. Stop the rule when finished. For dynamic forwarding configure the client SOCKS5 host and port."
+        ],
+        "example": "Local bind: 127.0.0.1:13306\nRemote destination: 127.0.0.1:3306\nLocal database client connects to: 127.0.0.1:13306",
+        "note": "The current sidebar entry does not pass a session and the page has no session selector, so it cannot create a new rule from that entry. This remains to be fixed. For databases, use the session-selecting SSH tunnel dialog described above. SOCKS5 is not a system-wide VPN."
+      },
+      "remote": {
+        "title": "Understand remote forwarding and listener scope",
+        "body": "Remote forwarding lets the SSH server reach a local service through a server-side listener, subject to server policy.",
+        "steps": [
+          "Confirm the local service is running and obtain permission from the server administrator.",
+          "Prefer a remote bind of 127.0.0.1:18080 and local target 127.0.0.1 port 3000. Server port 18080 then reaches your computer port 3000.",
+          "Check service reachability from the server side. Stop the rule when finished."
+        ],
+        "example": "Remote bind: 127.0.0.1:18080\nLocal destination: 127.0.0.1:3000",
+        "note": "The same session-binding limitation applies. The form defaults to 0.0.0.0:8080, which may expose more interfaces; change it to loopback when appropriate. Server administrators may prohibit remote forwarding."
+      },
+      "verify": {
+        "title": "Verify a tunnel works and close it down cleanly",
+        "body": "A rule appearing in the list does not mean traffic flows — validate it with a real client once.",
+        "steps": [
+          "After creating a rule keep the SSH session online; connect a local client to the bound port and confirm it reaches the remote target.",
+          "For dynamic forwarding, configure the client as SOCKS5 and open an address that is only reachable from the internal network.",
+          "If verification fails, check in order: is the local port already in use, is the remote target reachable, does the server disallow forwarding.",
+          "Stop the rule and confirm the port is released when finished. When the session drops the rule dies with it and must be recreated."
+        ],
+        "example": "Local forward 127.0.0.1:13306 → connect the database client to 13306 → listing remote databases proves it works",
+        "note": "A tunnel lives as long as its SSH session; start it again after reconnecting. SOCKS5 only proxies clients configured to use it — it is not a system-wide VPN."
+      }
+    },
+    "monitor": {
+      "title": "Server monitoring and alerts",
+      "sample": {
+        "title": "Read resource charts",
+        "body": "Collection relies on Linux /proc and remote python3; this is not an operating-system-independent monitoring agent.",
+        "steps": [
+          "Connect a Linux server, open Monitor and select the online session.",
+          "Inspect CPU, memory, disk and network readings. Select a 1, 2 or 5 second interval; prefer a longer interval on slow networks.",
+          "Pause and resume sampling or refresh manually. For missing data, check session connectivity and remote python3 first."
+        ],
+        "note": "Charts keep only the latest 60 samples on the current page, without long-term storage. Do not expect background collection after leaving the page or closing the app."
+      },
+      "alerts": {
+        "title": "Set resource alerts",
+        "body": "Page alerts assist current observation; use independent operational monitoring for continuous production alerting.",
+        "steps": [
+          "Open alert settings, enable CPU or memory thresholds and enter the required percentages. Thresholds are saved automatically and reused next time.",
+          "Enable system notifications if needed and grant operating-system notification permission. Crossing a threshold raises both an in-app toast and a system notification.",
+          "Keep sampling active and check the session and timestamp for an alert. Investigate collection errors if values stop updating."
+        ],
+        "note": "Operating-system permissions, quiet modes and notification settings affect delivery. These are not always-on background alerts and do not provide a long-term event history."
+      }
+    },
+    "batch": {
+      "title": "Execute across multiple servers",
+      "execute": {
+        "title": "Verify targets with a read-only command",
+        "body": "Batch execution dispatches commands concurrently to selected live sessions. Start with a small check before affecting multiple servers.",
+        "steps": [
+          "Connect the target servers from Home, open Batch and select sessions individually. Review the target list even after Select all.",
+          "Run the read-only example first and check each hostname and username separately.",
+          "Then enter the intended task with an explicit working directory; do not rely on a cd previously run in the interactive terminal."
+        ],
+        "example": "For Linux:\nhostname && whoami && pwd",
+        "note": "There is no per-command dangerous-action approval or page Cancel control, and interactive input is unsupported. Handle sudo passwords or manual prompts in a separate terminal."
+      },
+      "prepare": {
+        "title": "Prepare an escape route before batch changes",
+        "body": "Once sent, the command hits every checked host at the same time — know how to recover first.",
+        "steps": [
+          "Prepare backup commands for the configuration or data you will touch, and confirm where the backup files actually land.",
+          "Write down rollback steps: how to restore each host if a command fails or stops halfway.",
+          "Run during a low-traffic window, notify teammates, and do one full dry run on a test machine or the lowest-risk host."
+        ],
+        "example": "Backup: cp /etc/nginx/nginx.conf /etc/nginx/nginx.conf.bak\nApply: nginx -t && systemctl reload nginx\nRollback: cp /etc/nginx/nginx.conf.bak /etc/nginx/nginx.conf && systemctl reload nginx",
+        "note": "Batch execution has no cross-host transaction and no automatic rollback; backups and rollback scripts are your responsibility during preparation."
+      },
+      "results": {
+        "title": "Assess each result",
+        "body": "Completion means the call returned, not that every business objective was achieved.",
+        "steps": [
+          "Each host independently shows running, success or failed; inspect each exit code, standard output and standard error. Exit code 0 generally means that process reported success.",
+          "For a failure, record the target and reason, then investigate in a single terminal before rerunning across all servers.",
+          "For partial success, determine whether rerunning is safe and select only targets that need another attempt."
+        ],
+        "note": "This is not a transaction across servers and does not roll back successful hosts. A result can be marked successful while its exit code is nonzero; evaluate the output and code."
+      }
+    },
+    "snippets": {
+      "title": "Reuse command snippets",
+      "save": {
+        "title": "Save a reviewable command",
+        "body": "Use snippets for repeatable checks and remove passwords or access tokens before saving.",
+        "steps": [
+          "Open Snippets, create an entry and fill in its name and command, plus description or tags for retrieval.",
+          "Use explicit paths and clearly distinguish read-only checks from commands that change data.",
+          "Review the saved content. Test quoting, pipes and environment variables on a single test server first."
+        ],
+        "example": "Name: Check root disk space\nCommand: df -h /",
+        "note": "Snippets are not a password vault or a guarantee of compatibility across Linux, Windows and different shells. Do not hardcode credentials into shared snippets."
+      },
+      "insert": {
+        "title": "Bring a snippet into the terminal",
+        "body": "A snippet can be copied to the clipboard for manual pasting, or carried into the terminal page with the command text prefilled.",
+        "steps": [
+          "Choose copy on a snippet card and paste it into any terminal — handy for reusing one command across different sessions.",
+          "Use the open-in-terminal entry to jump to the terminal page with the command prefilled; verify which host the current tab targets.",
+          "Adjust paths and parameters for the environment before pressing Enter; edit and save the snippet when a change should persist."
+        ],
+        "result": "Prefilling only fills the command text — nothing runs until you press Enter after checking host and content.",
+        "note": "Snippets are stored in plaintext on this machine; never save commands containing passwords or tokens — type those interactively instead."
+      },
+      "reuse": {
+        "title": "Send a snippet to Batch",
+        "body": "The batch action fills in a command; you still select targets and explicitly execute it.",
+        "steps": [
+          "Use the snippet batch action and review the populated command on the Batch page.",
+          "Select online sessions in the correct environment and adjust paths or parameters for this task.",
+          "Run and inspect each result as described above. Distinguish temporary execution edits from changes to the saved snippet."
+        ],
+        "result": "The page shows the snippet source and command. It does not automatically run on every session before you select targets and execute."
+      }
+    },
+    "keys": {
+      "title": "Key management",
+      "import": {
+        "title": "Import an existing private-key reference",
+        "body": "This page manages information about local private keys; it does not generate or deploy them.",
+        "steps": [
+          "Prepare a private-key file locally, open Keys and choose Import. Enter a name and select the private-key file.",
+          "For an encrypted key, enter its passphrase in the import dialog and test local parsing.",
+          "Import it, then inspect or copy the public key in its details. Use the private-key path in the connection configuration."
+        ],
+        "note": "This page cannot generate keys, authorize them on the server or load an SSH Agent. An import passphrase does not add passphrase support to the connection form, and local parsing success does not prove remote login works."
+      },
+      "authorize": {
+        "title": "Separate public keys, private keys and deletion",
+        "body": "Keep private keys secret. Send only the public key to an administrator for server authorization.",
+        "steps": [
+          "Provide the copied public key and specify the server and account. Never send the private-key file.",
+          "Test with that account. If rejected, check that this exact public key is authorized and server policy permits it.",
+          "Before removing a key record, check for connections using its file path. Handle any actual private-file disposal separately on the local computer."
+        ],
+        "note": "Deleting a management record neither deletes the private file nor revokes the public key on the server. Revocation requires changing server authorization or account policy."
+      }
+    },
+    "audit": {
+      "title": "Audit records and recording playback",
+      "events": {
+        "title": "Find, export and clear events",
+        "body": "Local records help reconstruct operations; they are not immutable centralized compliance auditing.",
+        "steps": [
+          "Open the Audit records tab, refresh and search by host, user, action or summary.",
+          "Use category, status and timestamps to identify the operation, then export needed records as JSON.",
+          "Verify the export and retention needs before clearing records."
+        ],
+        "note": "Exports may contain host details and operation summaries. Review them before sharing. Clearing is not archiving; export before deleting records."
+      },
+      "recordings": {
+        "title": "Play or export terminal recordings",
+        "body": "Only saved recordings appear here; terminal output is not all recorded by default.",
+        "steps": [
+          "Start and stop a recording as described in the terminal chapter, then open Audit → Recordings.",
+          "Select and play a record, checking its session and content. The built-in player currently uses a fixed 4× speed.",
+          "Export JSON or asciicast for retention or a compatible player. Delete local records only after checking retention requirements."
+        ],
+        "note": "Exports can reproduce sensitive output and are not automatically redacted. Playback speed is not adjustable, and earlier unrecorded terminal history cannot be recovered as a recording."
+      }
+    },
+    "mcp": {
+      "title": "MCP tools and external services",
+      "builtin": {
+        "title": "Manually call built-in tools",
+        "body": "Built-in tools act through established SSH sessions. There are four: ssh_exec (run a command), ssh_list_sessions (list session ids), sftp_list_dir (list a remote directory) and system_metrics (collect CPU, memory, disk and network). Check the selected action before calling it.",
+        "steps": [
+          "Open the built-in tools area on MCP and select a tool from the list; start with ssh_list_sessions to obtain the active session id.",
+          "Choose a session as required: ssh_exec needs a session plus a command, sftp_list_dir needs a session plus a path, system_metrics needs only a session.",
+          "Call the tool and inspect returned content and business errors. Review sensitive information before copying the result."
+        ],
+        "example": "ssh_list_sessions → obtain the session id\nssh_exec (session + whoami)\nsftp_list_dir (session + /var/log)\nsystem_metrics (session only)",
+        "note": "A completed call can still return a business error. This page is not a generic JSON parameter editor or an autonomous chat agent."
+      },
+      "server": {
+        "title": "Manage a local external MCP process",
+        "body": "External configuration starts a local stdio process. Its executable must exist on the computer running SSH ECHO.",
+        "steps": [
+          "Install and verify the service locally using its provider instructions and identify its executable command.",
+          "Set the command, comma-separated arguments and enabled option. A remote URL is not a local executable path.",
+          "Start it and inspect the running state. Stop it when finished; check command paths, argument format and local dependencies for startup failures."
+        ],
+        "note": "This starts a real local process; run trusted software only. Arguments are split by commas rather than parsed as a shell command line. Do not paste a complex quoted command into the argument field as one string."
+      }
     },
     "settings": {
-      "title": "Settings and security",
-      "appearance": { "title": "Appearance and language", "body": "Use Settings → Appearance to change the app theme or language, and Settings → Terminal for terminal color schemes. This guide follows the selected language." },
-      "security": { "title": "Host records and passwords", "body": "Review known host fingerprints in Settings → Security. Your vault master password and server login password have different purposes. Verify unexpected host-key changes with the administrator before changing saved records." },
-      "updates": { "title": "Version and updates", "body": "Settings → About shows the current version and update status. Use the supplied installer to update unsigned candidates manually, and keep any connection backups you need." }
+      "title": "Appearance, security and updates",
+      "appearance": {
+        "title": "Change appearance, language and terminal colors",
+        "body": "The interface language and terminal palette are separate settings.",
+        "steps": [
+          "In Appearance select light, dark or system theme. Switching Chinese/English updates this manual as well.",
+          "In Terminal choose a color scheme, then return to a terminal to check readability and contrast.",
+          "Check keyboard focus when using the shortcut table. The global command palette also helps navigate to pages."
+        ],
+        "note": "The terminal font, font-size and scrollback inputs are not yet wired to saving/application, so editing them has no persistent effect. Color schemes and language switching are connected."
+      },
+      "security": {
+        "title": "Manage known hosts and diagnostic logs",
+        "body": "Known hosts protect server identity; logs help diagnose application issues.",
+        "steps": [
+          "Review Known hosts in Security. Remove an old entry only after the administrator confirms an expected rebuild or key change.",
+          "For troubleshooting use Open Log Directory and keep files near the failure time, together with the version and operation steps.",
+          "Review telemetry settings as needed. Inspect logs for hosts, usernames, paths and sensitive data before sharing."
+        ],
+        "note": "The SSH keepalive interval currently controls dead-connection detection, not proactive keepalive packets. It cannot guarantee that network idle-disconnect policies are avoided."
+      },
+      "updates": {
+        "title": "Check the version and update",
+        "body": "About shows the current version. Candidate builds and signed releases have different update capabilities.",
+        "steps": [
+          "Record the current version, export connections, back up keys and finish transfers or remote tasks that need preserving.",
+          "Check for updates in About. If signing keys or signatures are missing, get the correct platform installer from the project release page.",
+          "Close the app, install and reopen it. Check the version, saved connections and settings, then test a connection."
+        ],
+        "note": "The current 1.1.6 build is an unsigned candidate; signed automatic updates are not guaranteed. An upgrade does not establish clean-install/uninstall acceptance on every system."
+      }
     },
     "troubleshooting": {
       "title": "Troubleshooting",
-      "timeout": { "title": "Connection timeout", "body": "Check that the server is running, its address and port are correct, and your network, VPN and firewall allow access to SSH. Retry once the service is reachable." },
-      "authentication": { "title": "Authentication failed", "body": "Check the username and authentication method. Verify the account password, or the private-key path and server authorization. For Agent authentication, ensure the Agent is running and the matching key is loaded." },
-      "hostKey": { "title": "Host-key mismatch", "body": "Ask the administrator whether the server was reinstalled or its key changed, then verify the new fingerprint. Only then handle the old record in Settings → Security → Known hosts; do not remove trust records simply to dismiss an error." },
-      "capacity": { "title": "Permission denied or storage full", "body": "Check destination permissions and available space on the remote side for uploads or the local side for downloads. Free space and retry the transfer; partial data may already exist, so confirm the destination before overwriting or restarting." },
-      "logs": { "title": "Find application logs", "body": "Go to Settings → Security → Logs and choose Open log directory. When reporting an issue, include its time, steps and error message. Remove passwords, tokens, private keys and other sensitive information before sharing logs." }
+      "timeout": {
+        "title": "Connection timeout or refusal",
+        "body": "Separate network reachability from authentication problems.",
+        "steps": [
+          "Confirm the server is powered on, its IP and SSH port are correct, and any required VPN or internal network is connected.",
+          "Test the same host and port from an external local terminal. Investigate routes/firewalls for timeouts and the SSH listener for refusal.",
+          "After network recovery reconnect the affected session. If a command-line client works, compare its exact host, port and authentication method with the app error."
+        ],
+        "note": "A successful ping does not prove the SSH TCP port is reachable. Do not repeatedly change passwords while the network is unavailable."
+      },
+      "authentication": {
+        "title": "Authentication failure, unreadable key or empty Agent",
+        "body": "Once reachability works, investigate the selected authentication method.",
+        "steps": [
+          "For passwords check the username, keyboard layout, account validity and whether the server permits password authentication.",
+          "For private keys check the local file exists, is readable, is not .pub, and matches the public key authorized on the server.",
+          "For Agent check a compatible agent is running with the intended identity loaded. Importing a record in Keys does not load it."
+        ],
+        "note": "A parsing test checks only the local key. The connection form does not expose a passphrase field; use a configured Agent for a key that needs unlocking. Never paste private-key material into logs or chat."
+      },
+      "hostKey": {
+        "title": "The host key changed",
+        "body": "A rebuild can legitimately change a key, but the cause may also be a wrong target or interception. Verify first.",
+        "steps": [
+          "Stop connecting and record the address, port and fingerprint from the error.",
+          "Use another trusted channel to ask the administrator whether the key changed and verify the new fingerprint.",
+          "Only after confirmation remove that target old entry in Security, reconnect and inspect the new record."
+        ],
+        "note": "Do not clear all known hosts or bypass identity checks to suppress the error."
+      },
+      "disconnect": {
+        "title": "The session drops after being idle",
+        "body": "A terminal with no input for a while may be dropped by the server or an intermediate network device, usually an idle-timeout policy.",
+        "steps": [
+          "See whether the terminal reports a closed connection: if reconnecting works it was an idle timeout, otherwise troubleshoot the network as above.",
+          "Run long tasks inside tmux or screen on the remote host so you can reconnect and attach without losing the process.",
+          "To keep a connection alive, enable the keepalive interval under SSH settings for dead-connection detection, and reconnect if it fails."
+        ],
+        "note": "Keepalive only detects a dead connection; it does not bypass server or firewall idle timeouts, and does not guarantee traversal of every NAT or proxy. Use a remote session tool for critical tasks."
+      },
+      "capacity": {
+        "title": "Disk full, quota limits and recovery",
+        "body": "For uploads check the remote destination disk; for downloads check the local destination. Failure can leave an incomplete file.",
+        "steps": [
+          "Stop repeatedly operating the failed task. Record its target path, error and confirmed byte count.",
+          "Check free space, quotas and inodes on the relevant disk. Remove only data you know is disposable and back up important partials first.",
+          "After freeing space, select Upload/Download again and handle the existing destination according to prefix verification. Check the final size and checksum."
+        ],
+        "note": "Do not delete business data, unknown files or your only backup to recover space. Failed tasks are not an automatic recovery queue; start a new transfer after fixing the cause."
+      },
+      "permissions": {
+        "title": "Permission denied or an empty directory",
+        "body": "An account can have login permission without permission to read or write a particular directory.",
+        "steps": [
+          "Check the Files session, full path and username. Refresh and read any error.",
+          "Try your own home directory to distinguish a wrong path, permissions and a disconnected session.",
+          "Ask the administrator for the minimum necessary access. Upload to a writable personal directory before deploying through the approved maintenance process."
+        ],
+        "note": "Remote sudo permission is not automatically applied to SFTP. An empty list can reflect a read failure rather than an actually empty directory."
+      },
+      "tools": {
+        "title": "Database, Docker or monitoring unavailable",
+        "body": "A working SSH shell does not establish that every remote dependency and permission is available.",
+        "steps": [
+          "For databases distinguish direct access from an SSH tunnel. Check the host/port from the correct machine perspective and verify database permissions.",
+          "For Docker check the remote installation and user access. For monitoring check Linux /proc and python3.",
+          "Read the relevant chapter limitations for an entry that cannot operate, and record the exact steps instead of assuming missing configuration is active."
+        ],
+        "note": "Oracle in default builds, the forwarding session entry and some terminal settings have known limitations. Reconnecting repeatedly does not install dependencies or finish unimplemented wiring."
+      },
+      "logs": {
+        "title": "Provide a reproducible issue report",
+        "body": "A useful report explains the version, operation path and exact failing step.",
+        "steps": [
+          "Record the app version from About, local operating system, time, module, expected result and actual error.",
+          "Use Settings → Security → Open Log Directory and retain logs around the failure. Include the error message in screenshots.",
+          "Remove passwords, tokens, private keys and sensitive business data before sharing. Note whether a command-line client works, how often the issue occurs and checks already performed."
+        ],
+        "example": "Version / operating system:\nModule and steps:\nTime:\nExpected result:\nActual error:\nChecks already performed:",
+        "note": "Logs and recordings do not guarantee automatic redaction. Never include a private key, vault master password or real database password."
+      }
     }
   },
   "settings": {
