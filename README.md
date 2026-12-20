@@ -192,3 +192,7 @@ MIT — see [LICENSE](LICENSE).
 ---
 
 **Positioning**: vs Xshell (free, open) · vs electerm (smaller, faster) · vs Tabby (no Electron, native)
+
+
+## Companion Project / 鐢熸€佸崗鍚宍n
+- **[ssh-licco](https://github.com/Echoqili/ssh-licco)** 鈥?SSH MCP Server锛氭妸 SSH 杩滅▼鎿嶄綔灏佽鎴愭爣鍑?MCP 宸ュ叿锛屼緵 Claude Code / Cursor / Qoder 绛?AI 瀹㈡埛绔洿鎺ヨ皟鐢ㄣ€傚鏋滀綘鍙渶瑕佽交閲?MCP 鍚庣锛岀敤 `ssh-licco`锛涘鏋滈渶瑕佸甫缁堢銆丼FTP銆佹暟鎹簱鍜?Docker 绠＄悊鐨勬闈㈠鎴风锛岀敤鏈粨搴?`ssh-echo`銆俙n
