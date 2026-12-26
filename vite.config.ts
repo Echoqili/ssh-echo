@@ -17,16 +17,11 @@ export default defineConfig({
   // 防止 Vite 在文件变更时清除终端屏幕
   clearScreen: false,
 
-  // Tauri 在开发模式下使用固定的端口
+  // Tauri 在开发模式下使用固定的端口；HMR WebSocket 复用 1420，避免额外占用 1421
   server: {
     port: 1420,
     strictPort: true,
     host: false,
-    hmr: {
-      protocol: "ws",
-      host: "localhost",
-      port: 1421,
-    },
     watch: {
       // 忽略 Rust 文件变更
       ignored: ["**/src-tauri/**"],

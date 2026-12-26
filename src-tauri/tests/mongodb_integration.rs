@@ -1,12 +1,13 @@
 //! MongoDB 集成测试
 //!
 //! 验证 MongoDB 连接、集合列表、文档查询、命令执行等功能。
-//! 运行条件：需要可访问的 MongoDB 7.0 服务器（默认 192.168.58.130:27017）。
-//! 环境变量：
-//!   MONGO_HOST (默认 192.168.58.130)
+//! 运行条件：需要可访问的 MongoDB 7.0 服务器；相关环境变量未设置时自动跳过。
+//! 必填环境变量（无默认凭据）：
+//!   MONGO_HOST
+//!   MONGO_USER
+//!   MONGO_PASSWORD
+//! 可选环境变量：
 //!   MONGO_PORT (默认 27017)
-//!   MONGO_USER (默认 sshecho)
-//!   MONGO_PASSWORD (默认 sshecho123)
 //!   MONGO_AUTH_DB (默认 admin)
 //!
 //! 前置条件：执行 scripts/setup-mongo-user.mjs 创建用户
@@ -14,40 +15,43 @@
 
 use std::env;
 
-fn get_config() -> (String, u16, String, String, String) {
-    let host = env::var("MONGO_HOST").unwrap_or_else(|_| "192.168.58.130".to_string());
+fn get_config() -> Option<(String, u16, String, String, String)> {
+    let host = env::var("MONGO_HOST").ok()?;
     let port: u16 = env::var("MONGO_PORT")
         .unwrap_or_else(|_| "27017".to_string())
         .parse()
         .unwrap_or(27017);
-    let user = env::var("MONGO_USER").unwrap_or_else(|_| "sshecho".to_string());
-    let password = env::var("MONGO_PASSWORD").unwrap_or_else(|_| "sshecho123".to_string());
+    let user = env::var("MONGO_USER").ok()?;
+    let password = env::var("MONGO_PASSWORD").ok()?;
     let auth_db = env::var("MONGO_AUTH_DB").unwrap_or_else(|_| "admin".to_string());
-    (host, port, user, password, auth_db)
+    if host.is_empty() || user.is_empty() || password.is_empty() {
+        return None;
+    }
+    Some((host, port, user, password, auth_db))
 }
 
-fn build_url() -> String {
-    let (host, port, user, password, auth_db) = get_config();
-    format!(
+fn build_url() -> Option<String> {
+    let (host, port, user, password, auth_db) = get_config()?;
+    Some(format!(
         "mongodb://{}:{}@{}:{}/?authSource={}",
         user, password, host, port, auth_db
-    )
+    ))
 }
 
-async fn connect() -> mongodb::Client {
-    let url = build_url();
+async fn connect() -> Option<mongodb::Client> {
+    let url = build_url()?;
     let mut opts = mongodb::options::ClientOptions::parse(url.as_str())
         .await
         .expect("mongo url parse failed");
     opts.connect_timeout = Some(std::time::Duration::from_secs(10));
     opts.server_selection_timeout = Some(std::time::Duration::from_secs(10));
-    mongodb::Client::with_options(opts).expect("mongo client create failed")
+    Some(mongodb::Client::with_options(opts).expect("mongo client create failed"))
 }
 
 #[tokio::test]
 async fn test_mongo_url_builder() {
-    let (host, port, user, _, _) = get_config();
-    let url = build_url();
+    let Some((host, port, user, _, _)) = get_config() else { return; };
+    let Some(url) = build_url() else { return; };
     assert!(url.starts_with("mongodb://"));
     assert!(url.contains(&host));
     assert!(url.contains(&port.to_string()));
@@ -57,7 +61,7 @@ async fn test_mongo_url_builder() {
 
 #[tokio::test]
 async fn test_mongo_ping() {
-    let client = connect().await;
+    let Some(client) = connect().await else { return; };
     let result = client
         .database("admin")
         .run_command(mongodb::bson::doc! { "ping": 1 })
@@ -68,7 +72,7 @@ async fn test_mongo_ping() {
 
 #[tokio::test]
 async fn test_mongo_list_databases() {
-    let client = connect().await;
+    let Some(client) = connect().await else { return; };
     let dbs = client
         .list_database_names()
         .await
@@ -80,7 +84,7 @@ async fn test_mongo_list_databases() {
 
 #[tokio::test]
 async fn test_mongo_list_collections() {
-    let client = connect().await;
+    let Some(client) = connect().await else { return; };
     let db = client.database("sshecho_test");
     let collections = db
         .list_collection_names()
@@ -94,7 +98,7 @@ async fn test_mongo_list_collections() {
 
 #[tokio::test]
 async fn test_mongo_count_users() {
-    let client = connect().await;
+    let Some(client) = connect().await else { return; };
     let coll = client
         .database("sshecho_test")
         .collection::<mongodb::bson::Document>("users");
@@ -108,7 +112,7 @@ async fn test_mongo_count_users() {
 
 #[tokio::test]
 async fn test_mongo_find_user_by_name() {
-    let client = connect().await;
+    let Some(client) = connect().await else { return; };
     let coll = client
         .database("sshecho_test")
         .collection::<mongodb::bson::Document>("users");
@@ -128,7 +132,7 @@ async fn test_mongo_find_user_by_name() {
 
 #[tokio::test]
 async fn test_mongo_find_all_users_sorted() {
-    let client = connect().await;
+    let Some(client) = connect().await else { return; };
     let coll = client
         .database("sshecho_test")
         .collection::<mongodb::bson::Document>("users");
@@ -150,7 +154,7 @@ async fn test_mongo_find_all_users_sorted() {
 
 #[tokio::test]
 async fn test_mongo_run_command_count() {
-    let client = connect().await;
+    let Some(client) = connect().await else { return; };
     let result = client
         .database("sshecho_test")
         .run_command(mongodb::bson::doc! { "count": "users" })
@@ -163,7 +167,7 @@ async fn test_mongo_run_command_count() {
 
 #[tokio::test]
 async fn test_mongo_aggregate_count() {
-    let client = connect().await;
+    let Some(client) = connect().await else { return; };
     let coll = client
         .database("sshecho_test")
         .collection::<mongodb::bson::Document>("orders");

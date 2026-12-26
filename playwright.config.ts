@@ -5,7 +5,7 @@ export default defineConfig({
   timeout: 30_000,
   retries: 0,
   use: {
-    baseURL: "http://localhost:1420",
+    baseURL: "http://127.0.0.1:1420",
     trace: "on-first-retry",
   },
   projects: [
@@ -15,7 +15,7 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: "node ./node_modules/vite/bin/vite.js --host 127.0.0.1 --port 1420",
+    command: "node ./node_modules/vite/bin/vite.js --host 127.0.0.1 --port 1420 --strictPort",
     port: 1420,
     reuseExistingServer: true,
   },

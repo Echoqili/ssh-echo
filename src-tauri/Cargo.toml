@@ -24,6 +24,11 @@ name = "ssh_live"
 path = "tests/ssh_live.rs"
 harness = false
 
+[[test]]
+name = "oracle_integration"
+path = "tests/oracle_integration.rs"
+required-features = ["db-oracle"]
+
 [build-dependencies]
 tauri-build = { version = "2.0", features = [] }
 

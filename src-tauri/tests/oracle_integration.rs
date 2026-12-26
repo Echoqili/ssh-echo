@@ -1,40 +1,41 @@
 //! Oracle 集成测试
 //!
 //! 验证 Oracle 数据库连接、表列表、表结构、查询执行等功能。
-//! 运行条件：需要可访问的 Oracle 服务器。
-//! 环境变量：
-//!   ORACLE_HOST (默认 192.168.58.130)
+//! 运行条件：需要可访问的 Oracle 服务器；相关环境变量未设置时自动跳过。
+//! 必填环境变量（无默认凭据）：
+//!   ORACLE_HOST
+//!   ORACLE_USER
+//!   ORACLE_PASSWORD
+//!   ORACLE_SERVICE
+//! 可选环境变量：
 //!   ORACLE_PORT (默认 1521)
-//!   ORACLE_USER (默认 sshecho)
-//!   ORACLE_PASSWORD (默认 sshecho123)
-//!   ORACLE_SERVICE (默认 xe)
 
 use std::env;
 use std::sync::Arc;
 
-fn get_config() -> (String, u16, String, String, String) {
-    let host = env::var("ORACLE_HOST").unwrap_or_else(|_| "192.168.58.130".to_string());
+fn get_config() -> Option<(String, u16, String, String, String)> {
+    let host = env::var("ORACLE_HOST").ok()?;
     let port: u16 = env::var("ORACLE_PORT")
         .unwrap_or_else(|_| "1521".to_string())
         .parse()
         .unwrap_or(1521);
-    let user = env::var("ORACLE_USER").unwrap_or_else(|_| "sshecho".to_string());
-    let password = env::var("ORACLE_PASSWORD").unwrap_or_else(|_| "sshecho123".to_string());
-    let service = env::var("ORACLE_SERVICE").unwrap_or_else(|_| "xe".to_string());
-    (host, port, user, password, service)
+    let user = env::var("ORACLE_USER").ok()?;
+    let password = env::var("ORACLE_PASSWORD").ok()?;
+    let service = env::var("ORACLE_SERVICE").ok()?;
+    if host.is_empty() || user.is_empty() || password.is_empty() || service.is_empty() {
+        return None;
+    }
+    Some((host, port, user, password, service))
 }
 
-fn build_connect_string() -> String {
-    let (host, port, _, _, service) = get_config();
-    format!("//{}:{}/{}", host, port, service)
+fn build_connect_string() -> Option<String> {
+    let (host, port, _, _, service) = get_config()?;
+    Some(format!("//{}:{}/{}", host, port, service))
 }
 
-async fn connect() -> Arc<std::sync::Mutex<oracle::Connection>> {
-    let (_, _, user, password, _) = get_config();
-    let connect_string = build_connect_string();
-    let user = user.clone();
-    let password = password.clone();
-    let connect_string = connect_string.clone();
+async fn connect() -> Option<Arc<std::sync::Mutex<oracle::Connection>>> {
+    let (_, _, user, password, _) = get_config()?;
+    let connect_string = build_connect_string()?;
 
     let conn = tokio::task::spawn_blocking(move || {
         oracle::Connection::connect(&user, &password, &connect_string)
@@ -43,13 +44,13 @@ async fn connect() -> Arc<std::sync::Mutex<oracle::Connection>> {
     .await
     .expect("spawn_blocking join failed");
 
-    Arc::new(std::sync::Mutex::new(conn))
+    Some(Arc::new(std::sync::Mutex::new(conn)))
 }
 
 #[tokio::test]
 async fn test_oracle_connect_string_builder() {
-    let (host, port, _, _, service) = get_config();
-    let cs = build_connect_string();
+    let Some((host, port, _, _, service)) = get_config() else { return; };
+    let Some(cs) = build_connect_string() else { return; };
     assert!(cs.starts_with("//"));
     assert!(cs.contains(&host));
     assert!(cs.contains(&port.to_string()));
@@ -59,7 +60,7 @@ async fn test_oracle_connect_string_builder() {
 
 #[tokio::test]
 async fn test_oracle_ping() {
-    let conn = connect().await;
+    let Some(conn) = connect().await else { return; };
     let conn = Arc::clone(&conn);
     let result = tokio::task::spawn_blocking(move || {
         let conn = conn.lock().unwrap();
@@ -78,7 +79,7 @@ async fn test_oracle_ping() {
 
 #[tokio::test]
 async fn test_oracle_list_users() {
-    let conn = connect().await;
+    let Some(conn) = connect().await else { return; };
     let conn = Arc::clone(&conn);
     let users: Vec<String> = tokio::task::spawn_blocking(move || {
         let conn = conn.lock().unwrap();
@@ -109,7 +110,7 @@ async fn test_oracle_list_users() {
 
 #[tokio::test]
 async fn test_oracle_create_table_and_insert() {
-    let conn = connect().await;
+    let Some(conn) = connect().await else { return; };
     let conn = Arc::clone(&conn);
 
     let result = tokio::task::spawn_blocking(move || {
@@ -182,9 +183,9 @@ async fn test_oracle_create_table_and_insert() {
 
 #[tokio::test]
 async fn test_oracle_list_tables() {
-    let conn = connect().await;
+    let Some(conn) = connect().await else { return; };
     let conn = Arc::clone(&conn);
-    let (_, _, user, _, _) = get_config();
+    let Some((_, _, user, _, _)) = get_config() else { return; };
     let schema = user.to_uppercase();
 
     let tables: Vec<(String, String, Option<i64>)> = tokio::task::spawn_blocking(move || {
@@ -233,11 +234,12 @@ async fn test_oracle_list_tables() {
 
 #[tokio::test]
 async fn test_oracle_describe_table() {
-    let conn = connect().await;
+    let Some(conn) = connect().await else { return; };
     let conn = Arc::clone(&conn);
-    let (_, _, user, _, _) = get_config();
+    let Some((_, _, user, _, _)) = get_config() else { return; };
     let schema = user.to_uppercase();
-    let table = "USERS";
+    let table = "USERS".to_string();
+    let query_table = table.clone();
 
     let columns: Vec<(String, String, bool, bool, Option<String>)> =
         tokio::task::spawn_blocking(move || {
@@ -254,7 +256,7 @@ async fn test_oracle_describe_table() {
                        ) p ON p.owner = c.owner AND p.table_name = c.table_name AND p.column_name = c.column_name \
                        WHERE c.owner = :1 AND c.table_name = :2 \
                        ORDER BY c.column_id";
-            let stmt = conn.query(sql, &[&schema, &table]).expect("query failed");
+            let stmt = conn.query(sql, &[&schema, &query_table]).expect("query failed");
             let mut result = Vec::new();
             for row_result in stmt {
                 let row = row_result.expect("row fetch failed");
@@ -307,7 +309,7 @@ async fn test_oracle_describe_table() {
 
 #[tokio::test]
 async fn test_oracle_select_users() {
-    let conn = connect().await;
+    let Some(conn) = connect().await else { return; };
     let conn = Arc::clone(&conn);
 
     let users: Vec<(i64, String, String)> = tokio::task::spawn_blocking(move || {
@@ -340,7 +342,7 @@ async fn test_oracle_select_users() {
 
 #[tokio::test]
 async fn test_oracle_select_products() {
-    let conn = connect().await;
+    let Some(conn) = connect().await else { return; };
     let conn = Arc::clone(&conn);
 
     let products: Vec<(String, f64, i64)> = tokio::task::spawn_blocking(move || {
@@ -371,7 +373,7 @@ async fn test_oracle_select_products() {
 
 #[tokio::test]
 async fn test_oracle_row_value_conversion() {
-    let conn = connect().await;
+    let Some(conn) = connect().await else { return; };
     let conn = Arc::clone(&conn);
 
     let result: Vec<Vec<serde_json::Value>> = tokio::task::spawn_blocking(move || {

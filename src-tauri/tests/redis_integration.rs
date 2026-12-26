@@ -1,9 +1,10 @@
 //! Redis 集成测试
 //!
 //! 验证 Redis 连接、命令执行、数据类型处理等功能。
-//! 运行条件：需要可访问的 Redis 服务器（默认 192.168.58.130:6379）。
-//! 环境变量：
-//!   REDIS_HOST (默认 192.168.58.130)
+//! 运行条件：需要可访问的 Redis 服务器；REDIS_HOST 未设置时自动跳过。
+//! 必填环境变量：
+//!   REDIS_HOST
+//! 可选环境变量：
 //!   REDIS_PORT (默认 6379)
 //!   REDIS_PASSWORD (默认空)
 //!
@@ -11,38 +12,43 @@
 
 use std::env;
 
-fn get_config() -> (String, u16, Option<String>) {
-    let host = env::var("REDIS_HOST").unwrap_or_else(|_| "192.168.58.130".to_string());
+fn get_config() -> Option<(String, u16, Option<String>)> {
+    let host = env::var("REDIS_HOST").ok()?;
+    if host.is_empty() {
+        return None;
+    }
     let port: u16 = env::var("REDIS_PORT")
         .unwrap_or_else(|_| "6379".to_string())
         .parse()
         .unwrap_or(6379);
     let password = env::var("REDIS_PASSWORD").ok().filter(|s| !s.is_empty());
-    (host, port, password)
+    Some((host, port, password))
 }
 
 /// 构造 redis URL：redis://[:password@]host:port/db
-fn build_url() -> String {
-    let (host, port, password) = get_config();
-    match password {
+fn build_url() -> Option<String> {
+    let (host, port, password) = get_config()?;
+    Some(match password {
         Some(pw) => format!("redis://:{}@{}:{}/0", pw, host, port),
         None => format!("redis://{}:{}/0", host, port),
-    }
+    })
 }
 
 /// 建立连接管理器（与项目代码一致使用 ConnectionManager）
-async fn connect() -> redis::aio::ConnectionManager {
-    let url = build_url();
+async fn connect() -> Option<redis::aio::ConnectionManager> {
+    let url = build_url()?;
     let client = redis::Client::open(url.as_str()).expect("redis client create failed");
-    redis::aio::ConnectionManager::new(client)
-        .await
-        .expect("redis connect failed")
+    Some(
+        redis::aio::ConnectionManager::new(client)
+            .await
+            .expect("redis connect failed"),
+    )
 }
 
 #[tokio::test]
 async fn test_redis_url_builder() {
-    let (host, port, _) = get_config();
-    let url = build_url();
+    let Some((host, port, _)) = get_config() else { return; };
+    let Some(url) = build_url() else { return; };
     assert!(url.starts_with("redis://"));
     assert!(url.contains(&host));
     assert!(url.contains(&port.to_string()));
@@ -51,7 +57,7 @@ async fn test_redis_url_builder() {
 
 #[tokio::test]
 async fn test_redis_ping() {
-    let mut mgr = connect().await;
+    let Some(mut mgr) = connect().await else { return; };
     let pong: String = redis::cmd("PING")
         .query_async(&mut mgr)
         .await
@@ -62,7 +68,7 @@ async fn test_redis_ping() {
 
 #[tokio::test]
 async fn test_redis_string_get() {
-    let mut mgr = connect().await;
+    let Some(mut mgr) = connect().await else { return; };
     use redis::AsyncCommands;
     let val: String = mgr.get("user:1001").await.expect("GET user:1001 failed");
     assert_eq!(val, "lidong");
@@ -71,7 +77,7 @@ async fn test_redis_string_get() {
 
 #[tokio::test]
 async fn test_redis_hash_hgetall() {
-    let mut mgr = connect().await;
+    let Some(mut mgr) = connect().await else { return; };
     use redis::AsyncCommands;
     let profile: std::collections::HashMap<String, String> =
         mgr.hgetall("user:1001:profile").await.expect("HGETALL failed");
@@ -83,7 +89,7 @@ async fn test_redis_hash_hgetall() {
 
 #[tokio::test]
 async fn test_redis_list_lrange() {
-    let mut mgr = connect().await;
+    let Some(mut mgr) = connect().await else { return; };
     use redis::AsyncCommands;
     let items: Vec<String> = mgr.lrange("task:queue", 0, -1).await.expect("LRANGE failed");
     assert_eq!(items.len(), 3);
@@ -95,7 +101,7 @@ async fn test_redis_list_lrange() {
 
 #[tokio::test]
 async fn test_redis_set_smembers() {
-    let mut mgr = connect().await;
+    let Some(mut mgr) = connect().await else { return; };
     use redis::AsyncCommands;
     let members: std::collections::HashSet<String> =
         mgr.smembers("tags:tech").await.expect("SMEMBERS failed");
@@ -108,7 +114,7 @@ async fn test_redis_set_smembers() {
 
 #[tokio::test]
 async fn test_redis_zset_zrange() {
-    let mut mgr = connect().await;
+    let Some(mut mgr) = connect().await else { return; };
     use redis::AsyncCommands;
     // ZRANGE leaderboard 0 -1 WITHSCORES 返回 [member, score, member, score, ...]
     let items: Vec<String> = mgr
@@ -121,7 +127,7 @@ async fn test_redis_zset_zrange() {
 
 #[tokio::test]
 async fn test_redis_dbsize() {
-    let mut mgr = connect().await;
+    let Some(mut mgr) = connect().await else { return; };
     let size: i64 = redis::cmd("DBSIZE")
         .query_async(&mut mgr)
         .await

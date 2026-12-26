@@ -2,30 +2,35 @@
 //!
 //! 验证 PostgreSQL 数据库连接、表列表、表结构、查询执行等功能。
 //! 运行条件：需要可访问的 PostgreSQL 服务器。
-//! 环境变量：
-//!   PG_HOST (默认 192.168.58.130)
+//! 运行条件：需要可访问的 PostgreSQL 服务器；相关环境变量未设置时自动跳过。
+//! 必填环境变量（无默认凭据）：
+//!   PG_HOST
+//!   PG_USER
+//!   PG_PASSWORD
+//! 可选环境变量：
 //!   PG_PORT (默认 15432)
-//!   PG_USER (默认 sshecho)
-//!   PG_PASSWORD (默认 sshecho123)
 //!   PG_DATABASE (默认 sshecho)
 
 use std::env;
 
-fn get_config() -> (String, u16, String, String, String) {
-    let host = env::var("PG_HOST").unwrap_or_else(|_| "192.168.58.130".to_string());
+fn get_config() -> Option<(String, u16, String, String, String)> {
+    let host = env::var("PG_HOST").ok()?;
     let port: u16 = env::var("PG_PORT")
         .unwrap_or_else(|_| "15432".to_string())
         .parse()
         .unwrap_or(15432);
-    let user = env::var("PG_USER").unwrap_or_else(|_| "sshecho".to_string());
-    let password = env::var("PG_PASSWORD").unwrap_or_else(|_| "sshecho123".to_string());
+    let user = env::var("PG_USER").ok()?;
+    let password = env::var("PG_PASSWORD").ok()?;
     let database = env::var("PG_DATABASE").unwrap_or_else(|_| "sshecho".to_string());
-    (host, port, user, password, database)
+    if host.is_empty() || user.is_empty() || password.is_empty() {
+        return None;
+    }
+    Some((host, port, user, password, database))
 }
 
-fn build_url() -> String {
-    let (host, port, user, password, database) = get_config();
-    format!("postgres://{}:{}@{}:{}/{}", user, password, host, port, database)
+fn build_url() -> Option<String> {
+    let (host, port, user, password, database) = get_config()?;
+    Some(format!("postgres://{}:{}@{}:{}/{}", user, password, host, port, database))
 }
 
 /// 确保安装 sqlx::any 驱动（在 sqlx 0.8 中，AnyPool 需要显式安装驱动）
@@ -39,8 +44,8 @@ fn ensure_drivers_installed() {
 
 #[tokio::test]
 async fn test_postgres_connection_url_builder() {
-    let (host, port, user, _, database) = get_config();
-    let url = build_url();
+    let Some((host, port, user, _, database)) = get_config() else { return; };
+    let Some(url) = build_url() else { return; };
     assert!(url.starts_with("postgres://"));
     assert!(url.contains(&host));
     assert!(url.contains(&port.to_string()));
@@ -50,8 +55,8 @@ async fn test_postgres_connection_url_builder() {
 #[tokio::test]
 async fn test_postgres_real_connect() {
     ensure_drivers_installed();
-    let (host, port, _, _, _) = get_config();
-    let url = build_url();
+    let Some((host, port, _, _, _)) = get_config() else { return; };
+    let Some(url) = build_url() else { return; };
 
     println!("Connecting to PostgreSQL at {}:{}...", host, port);
 
@@ -87,7 +92,7 @@ async fn test_postgres_real_connect() {
 #[tokio::test]
 async fn test_postgres_list_databases() {
     ensure_drivers_installed();
-    let url = build_url();
+    let Some(url) = build_url() else { return; };
     let pool = sqlx::AnyPool::connect(&url).await.expect("connect failed");
 
     let rows = sqlx::query(
@@ -114,8 +119,8 @@ async fn test_postgres_list_databases() {
 #[tokio::test]
 async fn test_postgres_list_tables() {
     ensure_drivers_installed();
-    let (_, _, _, _, database) = get_config();
-    let url = build_url();
+    let Some((_, _, _, _, database)) = get_config() else { return; };
+    let Some(url) = build_url() else { return; };
     let pool = sqlx::AnyPool::connect(&url).await.expect("connect failed");
 
     let rows = sqlx::query(
@@ -148,8 +153,8 @@ async fn test_postgres_list_tables() {
 #[tokio::test]
 async fn test_postgres_describe_table() {
     ensure_drivers_installed();
-    let (_, _, _, _, database) = get_config();
-    let url = build_url();
+    let Some((_, _, _, _, database)) = get_config() else { return; };
+    let Some(url) = build_url() else { return; };
     let pool = sqlx::AnyPool::connect(&url).await.expect("connect failed");
 
     let rows = sqlx::query(
@@ -206,7 +211,7 @@ async fn test_postgres_describe_table() {
 #[tokio::test]
 async fn test_postgres_select_users() {
     ensure_drivers_installed();
-    let url = build_url();
+    let Some(url) = build_url() else { return; };
     let pool = sqlx::AnyPool::connect(&url).await.expect("connect failed");
 
     let rows = sqlx::query("SELECT id, username, email FROM users ORDER BY id")
@@ -241,7 +246,7 @@ async fn test_postgres_select_users() {
 #[tokio::test]
 async fn test_postgres_select_products() {
     ensure_drivers_installed();
-    let url = build_url();
+    let Some(url) = build_url() else { return; };
     let pool = sqlx::AnyPool::connect(&url).await.expect("connect failed");
 
     let rows = sqlx::query("SELECT name::text, price::text, stock::text FROM products ORDER BY id")
@@ -274,7 +279,7 @@ async fn test_postgres_select_products() {
 #[tokio::test]
 async fn test_postgres_insert_and_rollback() {
     ensure_drivers_installed();
-    let url = build_url();
+    let Some(url) = build_url() else { return; };
     let pool = sqlx::AnyPool::connect(&url).await.expect("connect failed");
 
     // 开启事务
