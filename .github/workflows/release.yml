@@ -63,25 +63,13 @@ jobs:
 
   build:
     name: Candidate (${{ matrix.os }})
-    if: ${{ !inputs.windows_only || matrix.windows_only }}
     needs: quality
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
+      # windows_only 时仅构建 Windows x64 NSIS 候选；默认保持三平台矩阵
       matrix:
-        include:
-          - os: windows-latest
-            binary: ssh-echo.exe
-            bundles: nsis
-            windows_only: true
-          - os: ubuntu-22.04
-            binary: ssh-echo
-            bundles: deb,appimage
-            windows_only: false
-          - os: macos-latest
-            binary: ssh-echo
-            bundles: dmg
-            windows_only: false
+        include: ${{ fromJSON(inputs.windows_only && '[{"os":"windows-latest","binary":"ssh-echo.exe","bundles":"nsis"}]' || '[{"os":"windows-latest","binary":"ssh-echo.exe","bundles":"nsis"},{"os":"ubuntu-22.04","binary":"ssh-echo","bundles":"deb,appimage"},{"os":"macos-latest","binary":"ssh-echo","bundles":"dmg"}]') }}
     env:
       BINARY_SIZE_LIMIT_BYTES: '134217728'
     steps:
