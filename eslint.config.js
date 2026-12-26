@@ -18,6 +18,7 @@ export default [
       "**/*.d.ts",
       "**/*.config.{js,mjs,cjs,ts}",
       "scripts/**", // Node.js scripts use Node globals not in browser
+      ".dbg/**", // Local debug artifacts and scratch scripts
     ],
   },
   js.configs.recommended,

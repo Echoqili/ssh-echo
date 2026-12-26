@@ -17,7 +17,7 @@
     "lint": "eslint . --report-unused-disable-directives --max-warnings 0",
     "format": "prettier --write \"src/**/*.{ts,tsx,css}\"",
     "type-check": "tsc --noEmit",
-    "test": "node scripts/test-ssh.mjs 192.168.58.130 licco licco123",
+    "test": "node scripts/test-ssh.mjs",
     "test:local": "node scripts/test-ssh.mjs",
     "test:unit": "vitest run",
     "test:unit:watch": "vitest",

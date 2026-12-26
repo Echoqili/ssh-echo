@@ -22,11 +22,19 @@ import net from "node:net";
 import { Client } from "ssh2";
 import crypto from "node:crypto";
 
-const HOST = process.argv[2] || "192.168.58.130";
-const PORT = Number(process.argv[5] || 22);
-const USER = process.argv[3] || "licco";
-const PASSWORD = process.argv[4] || "licco123";
+const HOST = process.argv[2] || process.env.SSH_TEST_HOST || "";
+const PORT = Number(process.argv[5] || process.env.SSH_TEST_PORT || 22);
+const USER = process.argv[3] || process.env.SSH_TEST_USER || "";
+const PASSWORD = process.argv[4] || process.env.SSH_TEST_PASSWORD || "";
 const TIMEOUT = 10_000;
+
+if (!HOST || !USER || !PASSWORD) {
+  console.error(
+    "Usage: node scripts/test-ssh.mjs <host> <user> <password> [port]\n" +
+      "Or set SSH_TEST_HOST, SSH_TEST_USER, SSH_TEST_PASSWORD (and optional SSH_TEST_PORT)."
+  );
+  process.exit(1);
+}
 
 const c = {
   reset: "\x1b[0m",
