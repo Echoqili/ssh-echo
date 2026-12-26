@@ -19,6 +19,8 @@ use tokio::sync::Mutex;
 use crate::{Error, Result};
 use crate::ssh::SshState;
 
+pub mod policy;
+
 pub fn register_commands(_app: &AppHandle) -> Result<()> {
     log::info!("🤖 MCP module commands registered");
     Ok(())
@@ -72,6 +74,9 @@ impl McpServerConfig {
         }
         if self.command.len() > 512 {
             return Err(Error::Mcp("command too long (max 512)".into()));
+        }
+        if self.command.contains('\0') || self.command.contains('\n') || self.command.contains('\r') {
+            return Err(Error::Mcp("command contains invalid control characters".into()));
         }
         if self.args.len() > 64 {
             return Err(Error::Mcp("too many args (max 64)".into()));
@@ -361,8 +366,12 @@ pub async fn mcp_server_status(manager: State<'_, McpServerManager>) -> Result<M
 #[tauri::command]
 pub async fn mcp_start_server(
     manager: State<'_, McpServerManager>,
+    config_state: State<'_, crate::config::ConfigState>,
     config: McpServerConfig,
 ) -> Result<McpServerStatus> {
+    let security = config_state.config.read().await.mcp_security.clone();
+    config.validate()?;
+    policy::validate_server_binary(&config.command, &security).map_err(Error::McpPolicy)?;
     manager.start(config).await
 }
 

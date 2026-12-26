@@ -45,6 +45,9 @@ pub enum Error {
     #[error("MCP error: {0}")]
     Mcp(String),
 
+    #[error("MCP policy blocked: {0}")]
+    McpPolicy(crate::mcp::policy::PolicyError),
+
     #[error("Other: {0}")]
     Other(String),
 }
@@ -54,6 +57,29 @@ impl Serialize for Error {
     where
         S: serde::Serializer,
     {
+        // 结构化策略错误输出扁平对象：兼容现有 extractErrorMessage(err.message)，
+        // 同时向前端提供 code / hint / hardBlock。
+        if let Error::McpPolicy(p) = self {
+            #[derive(Serialize)]
+            #[serde(rename_all = "camelCase")]
+            struct McpPolicyRepr<'a> {
+                #[serde(rename = "type")]
+                kind: &'static str,
+                code: crate::mcp::policy::McpPolicyErrorCode,
+                message: &'a str,
+                hint: Option<&'a str>,
+                hard_block: bool,
+            }
+            return McpPolicyRepr {
+                kind: "McpPolicy",
+                code: p.code,
+                message: &p.message,
+                hint: p.hint.as_deref(),
+                hard_block: p.hard_block,
+            }
+            .serialize(serializer);
+        }
+
         #[derive(Serialize)]
         #[serde(tag = "type", content = "message")]
         enum ErrorRepr<'a> {
@@ -87,8 +113,34 @@ impl Serialize for Error {
             Error::Docker(m) => ErrorRepr::Docker(m),
             Error::Monitor(m) => ErrorRepr::Monitor(m),
             Error::Mcp(m) => ErrorRepr::Mcp(m),
+            Error::McpPolicy(_) => unreachable!("McpPolicy is serialized above"),
             Error::Other(m) => ErrorRepr::Other(m),
         };
         repr.serialize(serializer)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mcp::policy::{McpPolicyErrorCode, PolicyError};
+
+    #[test]
+    fn mcp_policy_serializes_flat_and_legacy_errors_unchanged() {
+        let err = Error::McpPolicy(PolicyError {
+            code: McpPolicyErrorCode::RmForbidden,
+            message: "命令包含被禁止的删除操作".into(),
+            hint: Some("请改用 SFTP 删除".into()),
+            hard_block: true,
+        });
+        let value = serde_json::to_value(&err).unwrap();
+        assert_eq!(value["type"], "McpPolicy");
+        assert_eq!(value["code"], "rm_forbidden");
+        assert_eq!(value["message"], "命令包含被禁止的删除操作");
+        assert_eq!(value["hint"], "请改用 SFTP 删除");
+        assert_eq!(value["hardBlock"], true);
+
+        let legacy = serde_json::to_value(Error::Mcp("unknown tool".into())).unwrap();
+        assert_eq!(legacy, serde_json::json!({"type": "Mcp", "message": "unknown tool"}));
     }
 }

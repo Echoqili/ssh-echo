@@ -174,6 +174,9 @@ pub fn run() {
             ssh_keys::ssh_key_test,
             ssh_keys::ssh_key_delete,
             config::open_log_dir,
+            config::config_get,
+            config::config_set,
+            config::config_reset,
         ])
         // 应用初始化
         .setup(|app| {
@@ -186,7 +189,7 @@ pub fn run() {
 
             // 初始化配置
             let config = config::AppConfig::load(&app_handle)?;
-            app.manage(config::ConfigState::new(config));
+            app.manage(config::ConfigState::new(config)?);
 
             // 启动 MCP 服务（如果启用）
             #[cfg(feature = "mcp")]

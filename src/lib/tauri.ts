@@ -501,6 +501,18 @@ export interface HostConfig {
   identityFile?: string;
 }
 
+export type McpSecurityLevel = "strict" | "balanced" | "relaxed";
+
+export interface McpSecurityConfig {
+  securityLevel: McpSecurityLevel;
+  forbidRmCommands: boolean;
+  extraAllowedCommands: string[];
+  remoteBaseDir: string;
+  sensitivePaths: string[];
+  auditMcpCalls: boolean;
+  allowedServerBinaries: string[];
+}
+
 export interface AppConfig {
   theme: string;
   language: string;
@@ -509,16 +521,26 @@ export interface AppConfig {
     fontSize: number;
     cursorBlink: boolean;
     scrollback: number;
+    shell: string;
   };
   ssh: {
     defaultTimeout: number;
     keepaliveInterval: number;
     strictHostKeyChecking: boolean;
+    compression: boolean;
   };
   security: {
+    passwordCipher: string;
     autoLockMinutes: number;
     requireMasterPassword: boolean;
   };
+  ui: {
+    showSidebar: boolean;
+    showStatusbar: boolean;
+    tabPosition: string;
+    accentColor: string;
+  };
+  mcpSecurity: McpSecurityConfig;
 }
 
 export interface Suggestion {
