@@ -490,6 +490,28 @@ pub fn validate_server_binary(
     }
 }
 
+/// 按工具名分发的纯策略判定（供 mcp_call_tool 与 mcp_evaluate_policy 共用）
+pub fn evaluate_policy(
+    tool: &str,
+    params: &serde_json::Value,
+    config: &McpSecurityConfig,
+) -> Result<(), PolicyError> {
+    match tool {
+        "ssh_exec" => {
+            let command = params
+                .get("command")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            validate_command(command, config)
+        }
+        "sftp_list_dir" => {
+            let path = params.get("path").and_then(|v| v.as_str()).unwrap_or("");
+            validate_remote_path(path, config).map(|_| ())
+        }
+        _ => Ok(()),
+    }
+}
+
 /// 配置合法性校验（用于 config_set / mcp_update_security_config）
 pub fn validate_security_config(config: &McpSecurityConfig) -> Result<(), PolicyError> {
     let invalid = || {
@@ -649,5 +671,25 @@ mod tests {
         assert!(validate_server_binary("C:/tools/mcp.exe", &c).is_ok());
         assert!(validate_server_binary("python", &c).is_err());
         assert!(validate_server_binary("C:/tools/../evil/mcp.exe", &c).is_err());
+    }
+
+    #[test]
+    fn evaluate_policy_dispatches_by_tool() {
+        let c = cfg();
+        let ok = serde_json::json!({"sessionId": "s1", "command": "ls -la"});
+        assert!(evaluate_policy("ssh_exec", &ok, &c).is_ok());
+        let bad = serde_json::json!({"sessionId": "s1", "command": "rm -rf /tmp/a"});
+        assert_eq!(
+            evaluate_policy("ssh_exec", &bad, &c).unwrap_err().code,
+            McpPolicyErrorCode::RmForbidden
+        );
+        let bad_path = serde_json::json!({"sessionId": "s1", "path": "/etc/shadow"});
+        assert_eq!(
+            evaluate_policy("sftp_list_dir", &bad_path, &c)
+                .unwrap_err()
+                .code,
+            McpPolicyErrorCode::SensitivePathBlocked
+        );
+        assert!(evaluate_policy("ssh_list_sessions", &serde_json::json!({}), &c).is_ok());
     }
 }

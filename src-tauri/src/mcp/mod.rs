@@ -17,9 +17,109 @@ use tauri::{AppHandle, State};
 use tokio::sync::Mutex;
 
 use crate::{Error, Result};
-use crate::ssh::SshState;
+use crate::config::{ConfigState, McpSecurityConfig, McpSecurityLevel};
+use crate::ssh::audit::{AuditCategory, AuditLog, AuditRecord, AuditStatus};
+use crate::ssh::{record_audit, SshState};
 
 pub mod policy;
+
+fn security_level_str(level: McpSecurityLevel) -> &'static str {
+    match level {
+        McpSecurityLevel::Strict => "strict",
+        McpSecurityLevel::Balanced => "balanced",
+        McpSecurityLevel::Relaxed => "relaxed",
+    }
+}
+
+async fn audit_policy_block(
+    audit: &std::sync::Arc<AuditLog>,
+    security: &McpSecurityConfig,
+    tool: &str,
+    err: &policy::PolicyError,
+    params: Option<&serde_json::Value>,
+) {
+    let mut details = serde_json::json!({
+        "tool": tool,
+        "errorCode": err.code.as_str(),
+        "hardBlock": err.hard_block,
+        "securityLevel": security_level_str(security.security_level),
+    });
+    if let Some(p) = params {
+        details["params"] = p.clone();
+    }
+    // AuditLog::record 内部已对 details 执行 redact_json，此处不重复脱敏
+    let record = AuditRecord::new(
+        AuditCategory::Security,
+        "mcp_policy_block",
+        AuditStatus::Failure,
+        format!("MCP policy blocked: {}", tool),
+    )
+    .details(details);
+    record_audit(audit, record).await;
+}
+
+async fn audit_server_event(
+    audit: &std::sync::Arc<AuditLog>,
+    security: &McpSecurityConfig,
+    action: &str,
+    status: AuditStatus,
+    config: &McpServerConfig,
+    extra: serde_json::Value,
+) {
+    if !security.audit_mcp_calls {
+        return;
+    }
+    let mut details = serde_json::json!({
+        "command": config.command,
+        "args": config.args,
+    });
+    if let serde_json::Value::Object(map) = extra {
+        for (k, v) in map {
+            details[k] = v;
+        }
+    }
+    // AuditLog::record 内部已对 details 执行 redact_json，此处不重复脱敏
+    let record = AuditRecord::new(
+        AuditCategory::Security,
+        action,
+        status,
+        format!("MCP server {}", action),
+    )
+    .details(details);
+    record_audit(audit, record).await;
+}
+
+/// 构造外部 MCP 子进程命令：清空宿主环境变量，仅透传最小安全集
+fn clean_env_command(command: &str) -> ProcCommand {
+    let mut cmd = ProcCommand::new(command);
+    cmd.env_clear();
+    #[cfg(windows)]
+    const SAFE_ENV_KEYS: &[&str] = &[
+        "SystemRoot",
+        "PATH",
+        "PATHEXT",
+        "TEMP",
+        "TMP",
+        "USERPROFILE",
+        "HOMEDRIVE",
+        "HOMEPATH",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "COMSPEC",
+        "LANG",
+        "LC_ALL",
+    ];
+    #[cfg(not(windows))]
+    const SAFE_ENV_KEYS: &[&str] = &[
+        "PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "TERM", "USER", "SHELL",
+    ];
+    for key in SAFE_ENV_KEYS {
+        if let Some(value) = std::env::var_os(key) {
+            cmd.env(key, value);
+        }
+    }
+    cmd
+}
 
 pub fn register_commands(_app: &AppHandle) -> Result<()> {
     log::info!("🤖 MCP module commands registered");
@@ -238,7 +338,7 @@ impl McpServerManager {
         if s.child.is_some() {
             return Err(Error::Mcp("MCP server is already running".into()));
         }
-        match ProcCommand::new(&config.command)
+        match clean_env_command(&config.command)
             .args(&config.args)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -297,10 +397,11 @@ pub async fn mcp_list_tools() -> Result<Vec<McpTool>> {
     Ok(builtin_tools())
 }
 
-/// 调用一个内置 MCP 工具（分发到已连接的 SSH 会话）
+/// 调用一个内置 MCP 工具（先经策略护栏校验，再分发到已连接的 SSH 会话）
 #[tauri::command]
 pub async fn mcp_call_tool(
     state: State<'_, SshState>,
+    config_state: State<'_, ConfigState>,
     name: String,
     params: Option<serde_json::Value>,
 ) -> Result<McpCallResult> {
@@ -311,49 +412,119 @@ pub async fn mcp_call_tool(
 
     let p = params.unwrap_or(serde_json::Value::Null);
     validate_params(&tool, &p)?;
+    let security = config_state.config.read().await.mcp_security.clone();
+    let started = std::time::Instant::now();
 
-    match name.as_str() {
-        "ssh_exec" => {
-            let session_id = get_str(&p, "sessionId")?.to_string();
-            let command = get_str(&p, "command")?.to_string();
-            let res = crate::ssh::ssh_execute(state, session_id, command).await?;
-            let is_error = res.exit_code != 0;
-            Ok(McpCallResult {
-                content: serde_json::json!({
-                    "stdout": res.stdout,
-                    "stderr": res.stderr,
-                    "exitCode": res.exit_code,
-                    "durationMs": res.duration_ms,
-                }),
-                is_error,
-            })
+    if let Err(policy_err) = policy::evaluate_policy(&name, &p, &security) {
+        if security.audit_mcp_calls {
+            audit_policy_block(&state.audit, &security, &name, &policy_err, Some(&p)).await;
         }
-        "ssh_list_sessions" => {
-            let ids = crate::ssh::ssh_list_sessions(state).await?;
-            Ok(McpCallResult {
-                content: serde_json::json!(ids),
-                is_error: false,
-            })
-        }
-        "sftp_list_dir" => {
-            let session_id = get_str(&p, "sessionId")?.to_string();
-            let path = get_str(&p, "path")?.to_string();
-            let entries = crate::sftp::sftp_list_dir(state, session_id, path).await?;
-            Ok(McpCallResult {
-                content: serde_json::json!(entries),
-                is_error: false,
-            })
-        }
-        "system_metrics" => {
-            let session_id = get_str(&p, "sessionId")?.to_string();
-            let m = crate::monitor::monitor_collect_metrics(state, session_id).await?;
-            Ok(McpCallResult {
-                content: serde_json::to_value(&m)?,
-                is_error: false,
-            })
-        }
-        _ => Err(Error::Mcp(format!("tool not dispatchable: {}", name))),
+        return Err(Error::McpPolicy(policy_err));
     }
+
+    let outcome: Result<(
+        serde_json::Value,
+        AuditCategory,
+        &'static str,
+        Option<String>,
+        bool,
+    )> = async {
+        match name.as_str() {
+            "ssh_exec" => {
+                let session_id = get_str(&p, "sessionId")?.to_string();
+                let command = get_str(&p, "command")?.to_string();
+                let res = crate::ssh::ssh_execute(state.clone(), session_id.clone(), command).await?;
+                let is_error = res.exit_code != 0;
+                Ok((
+                    serde_json::json!({
+                        "stdout": res.stdout,
+                        "stderr": res.stderr,
+                        "exitCode": res.exit_code,
+                        "durationMs": res.duration_ms,
+                    }),
+                    AuditCategory::Command,
+                    "mcp_ssh_exec",
+                    Some(session_id),
+                    is_error,
+                ))
+            }
+            "ssh_list_sessions" => {
+                let ids = crate::ssh::ssh_list_sessions(state.clone()).await?;
+                Ok((
+                    serde_json::json!(ids),
+                    AuditCategory::System,
+                    "mcp_ssh_list_sessions",
+                    None,
+                    false,
+                ))
+            }
+            "sftp_list_dir" => {
+                let session_id = get_str(&p, "sessionId")?.to_string();
+                let path = get_str(&p, "path")?.to_string();
+                let entries = crate::sftp::sftp_list_dir(state.clone(), session_id.clone(), path).await?;
+                Ok((
+                    serde_json::json!(entries),
+                    AuditCategory::File,
+                    "mcp_sftp_list_dir",
+                    Some(session_id),
+                    false,
+                ))
+            }
+            "system_metrics" => {
+                let session_id = get_str(&p, "sessionId")?.to_string();
+                let m = crate::monitor::monitor_collect_metrics(state.clone(), session_id.clone()).await?;
+                Ok((
+                    serde_json::to_value(&m)?,
+                    AuditCategory::System,
+                    "mcp_system_metrics",
+                    Some(session_id),
+                    false,
+                ))
+            }
+            _ => Err(Error::Mcp(format!("tool not dispatchable: {}", name))),
+        }
+    }
+    .await;
+
+    let duration_ms = started.elapsed().as_millis() as u64;
+    if security.audit_mcp_calls {
+        let (category, action, session_id, status, is_error) = match &outcome {
+            Ok((_, cat, act, sid, tool_err)) => (
+                cat.clone(),
+                *act,
+                sid.clone(),
+                if *tool_err {
+                    AuditStatus::Failure
+                } else {
+                    AuditStatus::Success
+                },
+                *tool_err,
+            ),
+            Err(_) => (
+                AuditCategory::System,
+                "mcp_call_error",
+                None,
+                AuditStatus::Failure,
+                true,
+            ),
+        };
+        let details = serde_json::json!({
+            "tool": name,
+            "params": p,
+            "isError": is_error,
+        });
+        // AuditLog::record 内部已对 details 执行 redact_json，此处不重复脱敏
+        let mut record =
+            AuditRecord::new(category, action, status, format!("MCP tool: {}", name))
+                .details(details)
+                .duration_ms(duration_ms);
+        if let Some(sid) = session_id {
+            record = record.session(sid);
+        }
+        record_audit(&state.audit, record).await;
+    }
+
+    outcome.map(|(content, _, _, _, is_error)| McpCallResult { content, is_error })
 }
 
 /// 查询外部 MCP 服务器运行状态
@@ -362,25 +533,137 @@ pub async fn mcp_server_status(manager: State<'_, McpServerManager>) -> Result<M
     Ok(manager.status().await)
 }
 
-/// 启动外部 MCP 服务器（先校验配置，若已运行则返回错误）
+/// 策略预演结果（供 UI 即时校验与测试）
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PolicyEvaluation {
+    pub allowed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<policy::PolicyError>,
+}
+
+/// 读取当前 MCP 安全配置
+#[tauri::command]
+pub async fn mcp_get_security_config(
+    config_state: State<'_, ConfigState>,
+) -> Result<McpSecurityConfig> {
+    Ok(config_state.config.read().await.mcp_security.clone())
+}
+
+/// 更新 MCP 安全配置（仅改 mcp_security 字段并原子落盘）
+#[tauri::command]
+pub async fn mcp_update_security_config(
+    config_state: State<'_, ConfigState>,
+    security: McpSecurityConfig,
+) -> Result<McpSecurityConfig> {
+    config_state
+        .update(|current| {
+            current.mcp_security = security;
+            Ok(())
+        })
+        .await
+        .map(|cfg| cfg.mcp_security)
+}
+
+/// 纯校验预演：不执行命令、不写审计
+#[tauri::command]
+pub async fn mcp_evaluate_policy(
+    config_state: State<'_, ConfigState>,
+    tool: String,
+    params: Option<serde_json::Value>,
+) -> Result<PolicyEvaluation> {
+    let security = config_state.config.read().await.mcp_security.clone();
+    let p = params.unwrap_or(serde_json::Value::Null);
+    Ok(match policy::evaluate_policy(&tool, &p, &security) {
+        Ok(()) => PolicyEvaluation {
+            allowed: true,
+            error: None,
+        },
+        Err(err) => PolicyEvaluation {
+            allowed: false,
+            error: Some(err),
+        },
+    })
+}
+
+/// 启动外部 MCP 服务器（先校验配置与白名单，若已运行则返回错误）
 #[tauri::command]
 pub async fn mcp_start_server(
     manager: State<'_, McpServerManager>,
-    config_state: State<'_, crate::config::ConfigState>,
+    config_state: State<'_, ConfigState>,
+    ssh_state: State<'_, SshState>,
     config: McpServerConfig,
 ) -> Result<McpServerStatus> {
     let security = config_state.config.read().await.mcp_security.clone();
     config.validate()?;
-    policy::validate_server_binary(&config.command, &security).map_err(Error::McpPolicy)?;
-    manager.start(config).await
+    if let Err(policy_err) = policy::validate_server_binary(&config.command, &security) {
+        if security.audit_mcp_calls {
+            audit_policy_block(
+                &ssh_state.audit,
+                &security,
+                "mcp_start_server",
+                &policy_err,
+                None,
+            )
+            .await;
+        }
+        return Err(Error::McpPolicy(policy_err));
+    }
+    let result = manager.start(config.clone()).await;
+    match &result {
+        Ok(status) => {
+            audit_server_event(
+                &ssh_state.audit,
+                &security,
+                "mcp_server_start",
+                AuditStatus::Success,
+                &config,
+                serde_json::json!({ "pid": status.pid }),
+            )
+            .await;
+        }
+        Err(e) => {
+            audit_server_event(
+                &ssh_state.audit,
+                &security,
+                "mcp_server_start",
+                AuditStatus::Failure,
+                &config,
+                serde_json::json!({ "lastError": e.to_string() }),
+            )
+            .await;
+        }
+    }
+    result
 }
 
 /// 停止外部 MCP 服务器（幂等）
 #[tauri::command]
 pub async fn mcp_stop_server(
     manager: State<'_, McpServerManager>,
+    config_state: State<'_, ConfigState>,
+    ssh_state: State<'_, SshState>,
 ) -> Result<McpServerStatus> {
-    manager.stop().await
+    let security = config_state.config.read().await.mcp_security.clone();
+    let before = manager.status().await;
+    let result = manager.stop().await;
+    if security.audit_mcp_calls {
+        let cfg = McpServerConfig {
+            command: before.command.clone().unwrap_or_default(),
+            args: Vec::new(),
+            enabled: false,
+        };
+        audit_server_event(
+            &ssh_state.audit,
+            &security,
+            "mcp_server_stop",
+            AuditStatus::Success,
+            &cfg,
+            serde_json::json!({ "pid": before.pid }),
+        )
+        .await;
+    }
+    result
 }
 
 // ============== 单元测试 ==============
