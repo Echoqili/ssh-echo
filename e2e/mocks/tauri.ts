@@ -117,6 +117,17 @@ export function tauriMockScript() {
         case "mcp_server_status": return { running: false, pid: null, command: null, lastError: null, startedAt: null };
         case "mcp_start_server": return { running: true, pid: 4242, command: (args && args.config && args.config.command) || "mock-mcp", lastError: null, startedAt: Math.floor(Date.now() / 1000) };
         case "mcp_stop_server": return { running: false, pid: null, command: null, lastError: null, startedAt: null };
+        case "mcp_get_security_config": return {
+          securityLevel: "balanced",
+          forbidRmCommands: true,
+          extraAllowedCommands: [],
+          remoteBaseDir: "/home",
+          sensitivePaths: ["/etc", "/root", "/.ssh"],
+          auditMcpCalls: true,
+          allowedServerBinaries: [],
+        };
+        case "mcp_update_security_config": return args && args.security;
+        case "mcp_evaluate_policy": return { allowed: true };
         case "mcp_call_tool": {
           const name = args && args.name;
           const params = (args && args.params) || {};

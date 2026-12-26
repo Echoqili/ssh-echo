@@ -417,6 +417,14 @@ export const mcpApi = {
     invokeToast<McpServerStatus>("mcp_start_server", { config }),
   /** 停止外部 MCP 服务器（幂等） */
   stopServer: () => invokeToast<McpServerStatus>("mcp_stop_server"),
+  /** 读取 MCP 安全护栏配置 */
+  getSecurityConfig: () => invokeSilent<McpSecurityConfig>("mcp_get_security_config"),
+  /** 更新 MCP 安全护栏配置（原子落盘） */
+  updateSecurityConfig: (security: McpSecurityConfig) =>
+    invokeSilent<McpSecurityConfig>("mcp_update_security_config", { security }),
+  /** 纯校验预演：不执行命令、不写审计 */
+  evaluatePolicy: (tool: string, params?: Record<string, unknown>) =>
+    invokeSilent<PolicyEvaluation>("mcp_evaluate_policy", { tool, params }),
 };
 
 // ============= Config =============
@@ -511,6 +519,46 @@ export interface McpSecurityConfig {
   sensitivePaths: string[];
   auditMcpCalls: boolean;
   allowedServerBinaries: string[];
+}
+
+export type McpPolicyErrorCode =
+  | "rm_forbidden"
+  | "catastrophic_command_blocked"
+  | "command_not_allowed"
+  | "shell_metachar_blocked"
+  | "invalid_remote_path"
+  | "path_out_of_bounds"
+  | "sensitive_path_blocked"
+  | "binary_not_allowed";
+
+/** 与后端 Error::McpPolicy / PolicyError 扁平序列化形状一致 */
+export interface McpPolicyError {
+  type: "McpPolicy";
+  code: McpPolicyErrorCode;
+  message: string;
+  hint?: string | null;
+  hardBlock: boolean;
+}
+
+export interface PolicyEvaluation {
+  allowed: boolean;
+  error?: McpPolicyError;
+}
+
+/** 从 IPC 异常中识别结构化策略拦截错误 */
+export function parseMcpPolicyError(err: unknown): McpPolicyError | null {
+  if (!err || typeof err !== "object") return null;
+  const obj = err as Record<string, unknown>;
+  if (obj.type !== "McpPolicy" || typeof obj.code !== "string" || typeof obj.message !== "string") {
+    return null;
+  }
+  return {
+    type: "McpPolicy",
+    code: obj.code as McpPolicyErrorCode,
+    message: obj.message,
+    hint: typeof obj.hint === "string" ? obj.hint : null,
+    hardBlock: obj.hardBlock === true,
+  };
 }
 
 export interface AppConfig {

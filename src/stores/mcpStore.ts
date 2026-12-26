@@ -1,11 +1,16 @@
 import { create } from "zustand";
 import {
+  extractErrorMessage,
   mcpApi,
+  parseMcpPolicyError,
   sshApi,
   type McpTool,
   type McpServerStatus,
   type McpServerConfig,
   type McpCallResult,
+  type McpSecurityConfig,
+  type McpPolicyError,
+  type PolicyEvaluation,
 } from "@/lib/tauri";
 
 interface McpState {
@@ -15,18 +20,25 @@ interface McpState {
   sessions: string[];
   /** 外部 MCP 服务器运行状态 */
   status: McpServerStatus | null;
+  /** 当前 MCP 安全护栏配置 */
+  securityConfig: McpSecurityConfig | null;
 
   loadingTools: boolean;
   loadingStatus: boolean;
   loadingSessions: boolean;
+  loadingSecurity: boolean;
   /** 工具调用中 */
   calling: boolean;
   /** 启动/停止外部服务器中 */
   starting: boolean;
   stopping: boolean;
+  /** 保存安全配置中 */
+  savingSecurity: boolean;
 
   /** 最近一次错误（用户可见） */
   error: string | null;
+  /** 最近一次结构化策略拦截错误 */
+  policyError: McpPolicyError | null;
   /** 最近一次工具调用结果 */
   lastResult: McpCallResult | null;
   /** 最近调用的工具名 */
@@ -38,6 +50,12 @@ interface McpState {
   loadStatus: () => Promise<void>;
   /** 加载已连接会话列表 */
   loadSessions: () => Promise<void>;
+  /** 加载 MCP 安全护栏配置 */
+  loadSecurityConfig: () => Promise<void>;
+  /** 更新 MCP 安全护栏配置 */
+  updateSecurityConfig: (security: McpSecurityConfig) => Promise<boolean>;
+  /** 纯校验预演（不执行命令、不写审计） */
+  evaluatePolicy: (tool: string, params?: Record<string, unknown>) => Promise<PolicyEvaluation | null>;
   /** 调用内置工具（含边界校验） */
   callTool: (name: string, params?: Record<string, unknown>) => Promise<McpCallResult | null>;
   /** 启动外部 MCP 服务器（含前端边界校验） */
@@ -52,15 +70,19 @@ export const useMcpStore = create<McpState>()((set) => ({
   tools: [],
   sessions: [],
   status: null,
+  securityConfig: null,
 
   loadingTools: false,
   loadingStatus: false,
   loadingSessions: false,
+  loadingSecurity: false,
   calling: false,
   starting: false,
   stopping: false,
+  savingSecurity: false,
 
   error: null,
+  policyError: null,
   lastResult: null,
   lastTool: null,
 
@@ -102,19 +124,53 @@ export const useMcpStore = create<McpState>()((set) => ({
     }
   },
 
+  loadSecurityConfig: async () => {
+    set({ loadingSecurity: true });
+    try {
+      const securityConfig = await mcpApi.getSecurityConfig();
+      set({ securityConfig });
+    } catch (err) {
+      set({ error: extract(err), policyError: parseMcpPolicyError(err) });
+    } finally {
+      set({ loadingSecurity: false });
+    }
+  },
+
+  updateSecurityConfig: async (security) => {
+    set({ savingSecurity: true, error: null, policyError: null });
+    try {
+      const securityConfig = await mcpApi.updateSecurityConfig(security);
+      set({ securityConfig });
+      return true;
+    } catch (err) {
+      set({ error: extract(err), policyError: parseMcpPolicyError(err) });
+      return false;
+    } finally {
+      set({ savingSecurity: false });
+    }
+  },
+
+  evaluatePolicy: async (tool, params) => {
+    try {
+      return await mcpApi.evaluatePolicy(tool, params);
+    } catch (err) {
+      set({ error: extract(err), policyError: parseMcpPolicyError(err) });
+      return null;
+    }
+  },
+
   callTool: async (name, params) => {
     if (!name) {
       set({ error: "tool name is required" });
       return null;
     }
-    set({ calling: true, error: null, lastTool: name });
+    set({ calling: true, error: null, policyError: null, lastTool: name });
     try {
       const result = await mcpApi.callTool(name, params);
       set({ lastResult: result });
       return result;
     } catch (err) {
-      const message = extract(err);
-      set({ error: message });
+      set({ error: extract(err), policyError: parseMcpPolicyError(err) });
       return null;
     } finally {
       set({ calling: false });
@@ -127,7 +183,7 @@ export const useMcpStore = create<McpState>()((set) => ({
       set({ error: "server command must not be empty" });
       return;
     }
-    set({ starting: true, error: null });
+    set({ starting: true, error: null, policyError: null });
     try {
       const status = await mcpApi.startServer({
         command: config.command.trim(),
@@ -136,7 +192,7 @@ export const useMcpStore = create<McpState>()((set) => ({
       });
       set({ status });
     } catch (err) {
-      set({ error: extract(err) });
+      set({ error: extract(err), policyError: parseMcpPolicyError(err) });
     } finally {
       set({ starting: false });
     }
@@ -154,15 +210,9 @@ export const useMcpStore = create<McpState>()((set) => ({
     }
   },
 
-  clearError: () => set({ error: null }),
+  clearError: () => set({ error: null, policyError: null }),
 }));
 
 function extract(err: unknown): string {
-  if (err instanceof Error) return err.message;
-  if (typeof err === "string") return err;
-  try {
-    return JSON.stringify(err);
-  } catch {
-    return "Unknown error";
-  }
+  return extractErrorMessage(err);
 }

@@ -7,18 +7,23 @@ const mcpApi = vi.hoisted(() => ({
   serverStatus: vi.fn(),
   startServer: vi.fn(),
   stopServer: vi.fn(),
+  getSecurityConfig: vi.fn(),
+  updateSecurityConfig: vi.fn(),
+  evaluatePolicy: vi.fn(),
 }));
 const sshApi = vi.hoisted(() => ({
   listSessions: vi.fn(),
 }));
 
-vi.mock("@/lib/tauri", () => ({
+vi.mock("@/lib/tauri", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/tauri")>()),
   mcpApi,
   sshApi,
   listenSshError: vi.fn().mockResolvedValue(() => {}),
 }));
 
 import { useMcpStore } from "@/stores/mcpStore";
+import type { McpSecurityConfig } from "@/lib/tauri";
 
 describe("mcpStore", () => {
   beforeEach(() => {
@@ -34,6 +39,10 @@ describe("mcpStore", () => {
       starting: false,
       stopping: false,
       error: null,
+      policyError: null,
+      securityConfig: null,
+      loadingSecurity: false,
+      savingSecurity: false,
       lastResult: null,
       lastTool: null,
     });
@@ -99,5 +108,56 @@ describe("mcpStore", () => {
     sshApi.listSessions.mockResolvedValue(["sess-1", "sess-2"]);
     await useMcpStore.getState().loadSessions();
     expect(useMcpStore.getState().sessions).toEqual(["sess-1", "sess-2"]);
+  });
+
+  it("callTool 捕获结构化 McpPolicy 错误并写入 policyError", async () => {
+    const policyErr = {
+      type: "McpPolicy",
+      code: "rm_forbidden",
+      message: "delete commands are forbidden",
+      hint: "use SFTP instead",
+      hardBlock: true,
+    };
+    mcpApi.callTool.mockRejectedValue(policyErr);
+    const res = await useMcpStore.getState().callTool("ssh_exec", { command: "rm -rf foo" });
+    expect(res).toBeNull();
+    expect(useMcpStore.getState().policyError).toEqual(policyErr);
+    expect(useMcpStore.getState().error).toBe("delete commands are forbidden");
+  });
+
+  it("loadSecurityConfig 与 updateSecurityConfig 维护配置草稿", async () => {
+    const cfg: McpSecurityConfig = {
+      securityLevel: "balanced",
+      forbidRmCommands: true,
+      extraAllowedCommands: [],
+      remoteBaseDir: "/home",
+      sensitivePaths: ["/etc"],
+      auditMcpCalls: true,
+      allowedServerBinaries: [],
+    };
+    mcpApi.getSecurityConfig.mockResolvedValue(cfg);
+    await useMcpStore.getState().loadSecurityConfig();
+    expect(useMcpStore.getState().securityConfig).toEqual(cfg);
+
+    const updated: McpSecurityConfig = { ...cfg, securityLevel: "strict" };
+    mcpApi.updateSecurityConfig.mockResolvedValue(updated);
+    const ok = await useMcpStore.getState().updateSecurityConfig(updated);
+    expect(ok).toBe(true);
+    expect(mcpApi.updateSecurityConfig).toHaveBeenCalledWith(updated);
+    expect(useMcpStore.getState().securityConfig).toEqual(updated);
+  });
+
+  it("updateSecurityConfig 失败时写入 policyError 并返回 false", async () => {
+    const policyErr = {
+      type: "McpPolicy",
+      code: "invalid_remote_path",
+      message: "invalid remote base dir",
+      hint: null,
+      hardBlock: false,
+    };
+    mcpApi.updateSecurityConfig.mockRejectedValue(policyErr);
+    const ok = await useMcpStore.getState().updateSecurityConfig({} as never);
+    expect(ok).toBe(false);
+    expect(useMcpStore.getState().policyError).toEqual(policyErr);
   });
 });

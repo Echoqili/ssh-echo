@@ -12,11 +12,13 @@ import {
   AlertCircle,
   Loader2,
   Server,
+  Shield,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { useMcpStore } from "@/stores/mcpStore";
 import { cn } from "@/lib/utils";
+import type { McpSecurityConfig, McpSecurityLevel } from "@/lib/tauri";
 
 /** 从工具的 inputSchema 中解析必填入参名 */
 function requiredParams(schema: Record<string, unknown> | undefined): string[] {
@@ -40,11 +42,17 @@ export function McpPage() {
     starting,
     stopping,
     error,
+    policyError,
+    securityConfig,
+    loadingSecurity,
+    savingSecurity,
     lastResult,
     lastTool,
     loadTools,
     loadStatus,
     loadSessions,
+    loadSecurityConfig,
+    updateSecurityConfig,
     callTool,
     startServer,
     stopServer,
@@ -59,12 +67,19 @@ export function McpPage() {
   const [serverArgs, setServerArgs] = useState<string>("");
   const [serverEnabled, setServerEnabled] = useState<boolean>(false);
   const [copied, setCopied] = useState<boolean>(false);
+  const [draftSecurity, setDraftSecurity] = useState<McpSecurityConfig | null>(null);
+  const [confirmDisableRm, setConfirmDisableRm] = useState<boolean>(false);
 
   useEffect(() => {
     loadTools();
     loadStatus();
     loadSessions();
-  }, [loadTools, loadStatus, loadSessions]);
+    loadSecurityConfig();
+  }, [loadTools, loadStatus, loadSessions, loadSecurityConfig]);
+
+  useEffect(() => {
+    if (securityConfig) setDraftSecurity(securityConfig);
+  }, [securityConfig]);
 
   // 默认选中第一个工具
   useEffect(() => {
@@ -113,6 +128,15 @@ export function McpPage() {
       .filter((a) => a.length > 0);
     await startServer({ command: serverCommand, args, enabled: serverEnabled });
   }, [serverCommand, serverArgs, serverEnabled, startServer, t]);
+
+  const handleSaveSecurity = useCallback(async () => {
+    if (!draftSecurity) return;
+    const ok = await updateSecurityConfig(draftSecurity);
+    if (ok) {
+      setConfirmDisableRm(false);
+      toast.success(t("mcp.saved"));
+    }
+  }, [draftSecurity, updateSecurityConfig, t]);
 
   const handleCopy = useCallback(async () => {
     if (!lastResult) return;
@@ -164,6 +188,35 @@ export function McpPage() {
           >
             ✕
           </button>
+        </div>
+      )}
+
+      {/* 结构化策略拦截卡片（独立于工具目录，始终可见） */}
+      {policyError && (
+        <div
+          data-testid="mcp-policy-error"
+          role="alert"
+          className={cn(
+            "mx-4 mt-3 rounded-md border p-3 text-xs",
+            policyError.hardBlock
+              ? "border-destructive/50 bg-destructive/10 text-destructive"
+              : "border-primary/40 bg-accent/40 text-foreground",
+          )}
+        >
+          <div className="flex flex-wrap items-center gap-2 font-medium">
+            <Shield className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>{t("mcp.policyBlocked")}</span>
+            <span className="rounded bg-background/70 px-1.5 py-0.5 font-mono text-[10px]">
+              {t("mcp.policyCode")}: {policyError.code}
+            </span>
+            {policyError.hardBlock && (
+              <span className="rounded bg-destructive/20 px-1.5 py-0.5 text-[10px]">
+                {t("mcp.hardBlock")}
+              </span>
+            )}
+          </div>
+          <p className="mt-1.5">{policyError.message}</p>
+          {policyError.hint && <p className="mt-1 opacity-90">{policyError.hint}</p>}
         </div>
       )}
 
@@ -413,6 +466,156 @@ export function McpPage() {
                 <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 <span>{status.lastError}</span>
               </p>
+            )}
+          </div>
+        </section>
+
+        {/* ===== MCP 安全护栏 ===== */}
+        <section>
+          <h2 className="mb-1 flex items-center gap-1.5 text-sm font-medium">
+            <Shield className="h-4 w-4" aria-hidden="true" />
+            {t("mcp.security")}
+          </h2>
+          <p className="mb-3 text-xs text-muted-foreground">{t("mcp.securityDesc")}</p>
+
+          <div className="rounded-md border p-4">
+            {loadingSecurity && !draftSecurity ? (
+              <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                {t("common.loading")}
+              </div>
+            ) : draftSecurity ? (
+              <div className="space-y-3">
+                <label className="flex flex-col gap-1 text-xs">
+                  <span className="text-muted-foreground">{t("mcp.securityLevel")}</span>
+                  <select
+                    aria-label={t("mcp.securityLevel")}
+                    value={draftSecurity.securityLevel}
+                    onChange={(e) =>
+                      setDraftSecurity({
+                        ...draftSecurity,
+                        securityLevel: e.target.value as McpSecurityLevel,
+                      })
+                    }
+                    className="h-9 rounded-md border bg-background px-2 text-sm"
+                  >
+                    <option value="strict">{t("mcp.securityLevelStrict")}</option>
+                    <option value="balanced">{t("mcp.securityLevelBalanced")}</option>
+                    <option value="relaxed">{t("mcp.securityLevelRelaxed")}</option>
+                  </select>
+                </label>
+
+                <div className="space-y-1.5">
+                  <label className="flex items-center gap-2 text-xs">
+                    <input
+                      type="checkbox"
+                      checked={draftSecurity.forbidRmCommands}
+                      onChange={(e) => {
+                        if (!e.target.checked) {
+                          setConfirmDisableRm(true);
+                        } else {
+                          setConfirmDisableRm(false);
+                          setDraftSecurity({ ...draftSecurity, forbidRmCommands: true });
+                        }
+                      }}
+                      className="h-4 w-4"
+                    />
+                    <span className="text-muted-foreground">{t("mcp.forbidRmCommands")}</span>
+                  </label>
+                  {confirmDisableRm && (
+                    <div className="flex flex-wrap items-center gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                      <span className="min-w-0 flex-1">{t("mcp.forbidRmWarning")}</span>
+                      <button
+                        onClick={() => {
+                          setDraftSecurity({ ...draftSecurity, forbidRmCommands: false });
+                          setConfirmDisableRm(false);
+                        }}
+                        className="rounded border border-destructive/40 px-2 py-1 font-medium hover:bg-destructive/15"
+                      >
+                        {t("mcp.confirmDisable")}
+                      </button>
+                      <button
+                        onClick={() => setConfirmDisableRm(false)}
+                        className="rounded px-2 py-1 hover:underline"
+                      >
+                        {t("common.cancel")}
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                <label className="flex flex-col gap-1 text-xs">
+                  <span className="text-muted-foreground">{t("mcp.remoteBaseDir")}</span>
+                  <input
+                    value={draftSecurity.remoteBaseDir}
+                    onChange={(e) =>
+                      setDraftSecurity({ ...draftSecurity, remoteBaseDir: e.target.value })
+                    }
+                    className="h-9 rounded-md border bg-background px-2 font-mono text-sm"
+                  />
+                </label>
+
+                <label className="flex flex-col gap-1 text-xs">
+                  <span className="text-muted-foreground">{t("mcp.extraAllowedCommands")}</span>
+                  <input
+                    value={draftSecurity.extraAllowedCommands.join(", ")}
+                    onChange={(e) =>
+                      setDraftSecurity({
+                        ...draftSecurity,
+                        extraAllowedCommands: e.target.value
+                          .split(",")
+                          .map((v) => v.trim())
+                          .filter(Boolean),
+                      })
+                    }
+                    className="h-9 rounded-md border bg-background px-2 font-mono text-sm"
+                  />
+                </label>
+
+                <label className="flex flex-col gap-1 text-xs">
+                  <span className="text-muted-foreground">{t("mcp.allowedServerBinaries")}</span>
+                  <input
+                    value={draftSecurity.allowedServerBinaries.join(", ")}
+                    onChange={(e) =>
+                      setDraftSecurity({
+                        ...draftSecurity,
+                        allowedServerBinaries: e.target.value
+                          .split(",")
+                          .map((v) => v.trim())
+                          .filter(Boolean),
+                      })
+                    }
+                    className="h-9 rounded-md border bg-background px-2 font-mono text-sm"
+                  />
+                </label>
+
+                <label className="flex items-center gap-2 text-xs">
+                  <input
+                    type="checkbox"
+                    checked={draftSecurity.auditMcpCalls}
+                    onChange={(e) =>
+                      setDraftSecurity({ ...draftSecurity, auditMcpCalls: e.target.checked })
+                    }
+                    className="h-4 w-4"
+                  />
+                  <span className="text-muted-foreground">{t("mcp.auditMcpCalls")}</span>
+                </label>
+
+                <button
+                  onClick={handleSaveSecurity}
+                  disabled={savingSecurity}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  {savingSecurity ? (
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Shield className="h-4 w-4" aria-hidden="true" />
+                  )}
+                  {t("mcp.saveSecurity")}
+                </button>
+              </div>
+            ) : (
+              <p className="text-xs text-muted-foreground">{t("common.empty")}</p>
             )}
           </div>
         </section>
