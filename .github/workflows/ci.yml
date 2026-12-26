@@ -68,6 +68,8 @@ jobs:
       - run: pnpm lint
       - run: pnpm test:unit
       - run: node --test scripts/check-binary-size.test.mjs scripts/check-installed-binary.test.mjs scripts/test-agent.test.mjs
+      - name: Build frontend (required by tauri::generate_context!)
+        run: pnpm build
       - name: Rust native tests (Windows/macOS)
         if: runner.os != 'Linux'
         run: cargo test --manifest-path src-tauri/Cargo.toml --target ${{ steps.native.outputs.target }} --locked --lib --test integration
