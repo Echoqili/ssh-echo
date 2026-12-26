@@ -31,7 +31,7 @@ test("split transitions preserve real xterm nodes, input and pane geometry (mock
   await connect("Layout-B");
   await page.keyboard.press("Control+k");
   await page.getByPlaceholder(/搜索页面、会话|Search pages, sessions/i).fill("Layout-A");
-  await page.getByRole("button").filter({ hasText: "Layout-A" }).click();
+  await page.getByRole("dialog").getByRole("button").filter({ hasText: "Layout-A" }).click();
   const primary = page.locator('[data-terminal-pane="split-1"]');
   const secondary = page.locator('[data-terminal-pane="split-2"]');
   const firstInput = await primary.locator(".xterm-helper-textarea").elementHandle();
