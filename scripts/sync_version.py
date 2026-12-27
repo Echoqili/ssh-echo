@@ -2,12 +2,13 @@
 """Version sync script for SSH ECHO.
 
 Usage:
-    python scripts/sync_version.py x.x.x [--tag] [--dry-run]
+    python scripts/sync_version.py x.x.x [--no-commit] [--no-tag] [--dry-run]
 
 Updates the version in:
     - VERSION
     - package.json
     - src-tauri/Cargo.toml
+    - src-tauri/Cargo.lock ([[package]] name = "ssh-echo")
     - src-tauri/tauri.conf.json
 
 After version files are updated, it optionally creates a git commit and
@@ -33,6 +34,7 @@ FILES = {
     "VERSION": {"type": "plain"},
     "package.json": {"type": "json", "key": "version"},
     "src-tauri/Cargo.toml": {"type": "toml", "key": "version"},
+    "src-tauri/Cargo.lock": {"type": "cargo-lock", "package": "ssh-echo"},
     "src-tauri/tauri.conf.json": {"type": "json", "key": "version"},
 }
 
@@ -93,6 +95,35 @@ def update_toml(filepath: Path, version: str, key: str, dry_run: bool = False) -
     return True
 
 
+def update_cargo_lock(
+    filepath: Path, version: str, package: str = "ssh-echo", dry_run: bool = False
+) -> bool:
+    """Update only the version of the workspace package entry in Cargo.lock."""
+    text = filepath.read_text(encoding="utf-8")
+    pattern = re.compile(
+        r'(^\[\[package\]\]\r?\nname = "'
+        + re.escape(package)
+        + r'"\r?\nversion = ")([\d.]+)(")',
+        flags=re.MULTILINE,
+    )
+    matches = list(pattern.finditer(text))
+    if len(matches) != 1:
+        print(
+            f"  [WARN] Expected exactly one [[package]] entry for {package!r} in "
+            f"{filepath.name}, found {len(matches)}"
+        )
+        return False
+    old = matches[0].group(2)
+    if old == version:
+        print(f"  [OK] {filepath.relative_to(ROOT)} already at {version}")
+        return True
+    if dry_run:
+        print(f"  [DRY-RUN] Would update {filepath.relative_to(ROOT)}: {old} -> {version}")
+        return True
+    filepath.write_text(pattern.sub(rf"\g<1>{version}\g<3>", text, count=1), encoding="utf-8")
+    return True
+
+
 def sync_version(version: str, dry_run: bool = False) -> bool:
     if not re.match(r"^\d+\.\d+\.\d+$", version):
         print(f"[ERROR] Invalid version format: {version!r} (expected x.y.z)")
@@ -108,6 +139,8 @@ def sync_version(version: str, dry_run: bool = False) -> bool:
             all_ok &= update_json(path, version, meta["key"], dry_run)
         elif meta["type"] == "toml":
             all_ok &= update_toml(path, version, meta["key"], dry_run)
+        elif meta["type"] == "cargo-lock":
+            all_ok &= update_cargo_lock(path, version, meta["package"], dry_run)
 
     if all_ok:
         print(f"\n[OK] All version files updated to {version}")
