@@ -1897,7 +1897,14 @@ fn sqlite_connection_url(database: &str) -> Result<String> {
         return Ok("sqlite::memory:".to_string());
     }
     let normalized = database.replace('\\', "/");
-    if std::path::Path::new(&normalized).is_absolute() {
+    // 盘符路径（如 C:/data/app.db）在任何宿主机上都是 Windows 绝对路径，
+    // 不能依赖当前平台的 Path::is_absolute 判断，否则 Linux CI 会误判为相对路径。
+    let bytes = normalized.as_bytes();
+    let is_windows_absolute = bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && bytes[2] == b'/';
+    if is_windows_absolute || std::path::Path::new(&normalized).is_absolute() {
         Ok(format!("sqlite:///{}", normalized))
     } else {
         Ok(format!("sqlite://{}", normalized))
