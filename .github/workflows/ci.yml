@@ -1,7 +1,14 @@
 name: CI
 
 # Manual only: a dispatch runs all gates, including native builds and size budgets.
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      windows_only:
+        description: 'Run only the Windows x64 native quality gate'
+        type: boolean
+        default: false
+        required: false
 
 permissions:
   contents: read
@@ -17,13 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: windows-latest
-            binary: ssh-echo.exe
-          - os: ubuntu-22.04
-            binary: ssh-echo
-          - os: macos-latest
-            binary: ssh-echo
+        include: ${{ fromJSON(inputs.windows_only && '[{"os":"windows-latest","binary":"ssh-echo.exe"}]' || '[{"os":"windows-latest","binary":"ssh-echo.exe"},{"os":"ubuntu-22.04","binary":"ssh-echo"},{"os":"macos-latest","binary":"ssh-echo"}]') }}
     env:
       BINARY_SIZE_LIMIT_BYTES: '134217728' # 128 MiB release executable budget.
     steps:
