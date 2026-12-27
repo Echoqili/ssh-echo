@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.0] - Candidate 2026-12-27
+
+### Added
+- Built-in MCP security guardrails: command/path/remote-directory/server-binary policy engine with strict/balanced/relaxed levels, structured `Error::McpPolicy` IPC errors (`type`/`code`/`message`/`hint`/`hardBlock`), security audit logging for policy blocks and MCP tool/server lifecycle, and sanitized child-process environments with a minimal allowlist of inherited variables.
+- MCP security settings panel and structured policy-block card in the UI (with confirmation before disabling `forbidRmCommands`), plus `mcp_get_security_config` / `mcp_update_security_config` / `mcp_evaluate_policy` IPC commands and English/Chinese translations.
+- `windows_only` input on `ci.yml` and `release.yml` for Windows-only candidate builds while keeping the default three-platform matrix.
+
+### Changed
+- `AppConfig` / `McpSecurityConfig` persist atomically via `ConfigState::update`; `config_get` / `config_set` / `config_reset` are now registered and use camelCase with snake_case aliases for backwards compatibility.
+- `oracle_integration` test gated behind `db-oracle` feature and built-in test credentials removed from integration tests, `package.json`, and `scripts/test-ssh.mjs`.
+
+### Fixed
+- `sqlite_connection_url` recognizes Windows drive-letter absolute paths on all platforms; `ssh_live` manages `ConfigState` directly instead of `Result<ConfigState>`; volume recovery script locates the `ssh_live` binary in both Cargo debug layouts and prints rejection logs on failure.
+- Removed fixed Vite HMR port 1421 and aligned Playwright E2E to `127.0.0.1:1420 --strictPort`; scoped command-palette E2E assertion to `role="dialog"`.
+- Frontend build runs before Rust native tests in CI so `tauri::generate_context!()` finds `../dist`.
+
 ## [1.1.6] - Candidate 2026-12-25
 
 ### Added
