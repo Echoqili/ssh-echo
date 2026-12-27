@@ -85,7 +85,10 @@ try {
   writeFileSync(knownPath, `127.0.0.1:${port} ssh-ed25519 ${wrongWire.toString("base64")}\n`);
   const rejected = await runNative(binary, env);
   writeFileSync(path.join(evidence, "wrong-key.log"), rejected.stdout + rejected.stderr);
-  if (rejected.code === 0 || !/key|密钥/i.test(rejected.stderr)) throw new Error("Wrong pinned host key was not explicitly rejected by Rust.");
+  const rejectedLog = rejected.stdout + rejected.stderr;
+  if (rejected.code === 0 || !/key|密钥/i.test(rejectedLog)) {
+    throw new Error(`Wrong pinned host key was not explicitly rejected by Rust (exit=${rejected.code}, signal=${rejected.signal}).\n${rejectedLog.slice(-4000)}`);
+  }
   console.log("PASS: Rust rejects the fixture with an incorrect pinned host key");
   writeFileSync(knownPath, `127.0.0.1:${port} ${publicKey.split(/\s+/).slice(0, 2).join(" ")}\n`);
   const accepted = await runNative(binary, env);
