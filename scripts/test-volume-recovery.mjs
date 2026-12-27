@@ -2,7 +2,7 @@
 // Real Rust/Tauri commands -> isolated OpenSSH -> bounded, disposable tmpfs.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -24,9 +24,19 @@ const redact = text => String(text).replaceAll(password, "[redacted]");
 const docker = (args, input) => execFileSync("docker", args, { input, encoding: "utf8", windowsHide: true, timeout: 60000, stdio: ["pipe", "pipe", "pipe"] }).trim();
 function nativeBinary() {
   if (process.env.SSH_TEST_BINARY) return path.resolve(process.env.SSH_TEST_BINARY);
-  const deps = path.join(project, "src-tauri", "target", ...(process.env.CARGO_BUILD_TARGET ? [process.env.CARGO_BUILD_TARGET] : []), "debug", "deps");
-  const files = readdirSync(deps).filter(name => /^ssh_live-[\da-f]+(?:\.exe)?$/.test(name))
-    .map(name => path.join(deps, name)).sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs);
+  const debug = path.join(project, "src-tauri", "target", ...(process.env.CARGO_BUILD_TARGET ? [process.env.CARGO_BUILD_TARGET] : []), "debug");
+  // harness = false 的 ssh_live 目标在较新 Cargo 中输出到 debug/build/<crate>/<hash>/out，
+  // 旧版本/其他配置则在 debug/deps；两处都扫描以兼容。
+  const dirs = [path.join(debug, "deps")];
+  const buildRoot = path.join(debug, "build", "ssh-echo");
+  if (existsSync(buildRoot)) {
+    for (const entry of readdirSync(buildRoot, { withFileTypes: true })) {
+      if (entry.isDirectory()) dirs.push(path.join(buildRoot, entry.name, "out"));
+    }
+  }
+  const files = dirs.flatMap(dir => existsSync(dir)
+    ? readdirSync(dir).filter(name => /^ssh_live-[\da-f]+(?:\.exe)?$/.test(name)).map(name => path.join(dir, name))
+    : []).sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs);
   if (!files.length) throw new Error("Build the debug ssh_live executable first.");
   return files[0];
 }
