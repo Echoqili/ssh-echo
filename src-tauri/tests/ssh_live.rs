@@ -42,7 +42,7 @@ fn main() {
     app.manage(state);
     let mut app_config = AppConfig::default();
     app_config.ssh.keepalive_interval = 0;
-    app.manage(ConfigState::new(app_config));
+    app.manage(ConfigState::new(app_config).expect("create test config state"));
 
     let runtime = tokio::runtime::Runtime::new().expect("create test runtime");
     let idle_secs = std::env::var("SSH_TEST_IDLE_SECS").unwrap_or_else(|_| "12".into()).parse::<u64>().expect("SSH_TEST_IDLE_SECS must be seconds");
