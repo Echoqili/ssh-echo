@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.1] - Candidate 2026-12-30
+
+### Added
+- WebView2 `ProcessFailed` monitoring on Windows: detects Code Integrity Guard (CIG) integrity failures by reason code, `FailureSourceModulePath`, or `STATUS_INVALID_IMAGE_HASH` exit code, and surfaces an actionable notice (native dialog + system notification + persistent in-app banner with the blocked DLL path and `msedgewebview2.exe` exclusion guidance) instead of silently showing a blank window. Covers both English and Chinese.
+- Offline investigation report documenting the WebView2 CIG blank-screen root cause and recommended exclusion handling (`docs/webview2-159-blank-screen-investigation.md`).
+
+### Changed
+- `scripts/sync_version.py` now also updates the `ssh-echo` package version in `src-tauri/Cargo.lock`, preventing `--locked` build failures after a version bump.
+
 ## [1.2.0] - Candidate 2026-12-27
 
 ### Added
