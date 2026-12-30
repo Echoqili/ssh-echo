@@ -89,6 +89,40 @@ export function listenSshError(
   });
 }
 
+/** WebView2 进程失败事件（Windows CIG 拦截等） */
+export interface WebviewProcessFailure {
+  id: string;
+  reason: string;
+  reasonCode: number;
+  kind: string;
+  message: string;
+  hint: string;
+  failureSourceModulePath?: string | null;
+  processDescription?: string | null;
+  exitCode?: number | null;
+  isIntegrityFailure: boolean;
+  timestamp: number;
+}
+
+export const WEBVIEW_PROCESS_FAILED_EVENT = "ssh://webview-process-failed";
+
+/** 监听 WebView2 进程失败事件 */
+export function listenWebviewProcessFailure(
+  onFailure: (payload: WebviewProcessFailure) => void,
+): Promise<() => void> {
+  return listen(WEBVIEW_PROCESS_FAILED_EVENT, (event) => {
+    const payload = event.payload as WebviewProcessFailure;
+    if (payload && typeof payload.message === "string") {
+      onFailure(payload);
+    }
+  });
+}
+
+/** 拉取启动早期（前端监听注册前）缓存的 WebView2 进程失败事件 */
+export function getLastWebviewProcessFailure(): Promise<WebviewProcessFailure | null> {
+  return invokeSilent<WebviewProcessFailure | null>("webview_health_last_failure");
+}
+
 // ============= SSH =============
 
 export const sshApi = {

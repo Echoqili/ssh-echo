@@ -285,3 +285,21 @@ We can provide a minimal repro and ETW/WER traces on request.
 | `tsbx-rules-backup-20261227/` | 两份 `tsbx_rules.json` 的原始备份（用于回滚） |
 
 临时下载的固定版本 CAB 与解压目录（约 1.4 GB）、crate 源码（约 5.8 MB）、隔离 ACL 测试目录均已清理；工作区干净、无残留进程。
+
+---
+
+## 10. 宿主侧改进：WebView2 ProcessFailed 友好提示（2026-12-30）
+
+微软 WebView2 团队确认白屏根因是渲染进程启用 Windows CIG，拦截非微软签名的注入 DLL（`tsbx.dll`），并建议宿主监听 `ProcessFailed`，依据 `COREWEBVIEW2_PROCESS_FAILED_REASON_INTEGRITY_FAILURE`（枚举值 9）与 `ICoreWebView2ProcessFailedEventArgs3::FailureSourceModulePath` 给出明确提示，而不是静默白屏。
+
+已实现（`src-tauri/src/webview_health.rs`）：
+
+- 在 Tauri `setup` 中通过 `with_webview` 取得 `ICoreWebView2Controller::CoreWebView2()`，注册 `ProcessFailedEventHandler`；Windows 专用依赖 `webview2-com 0.38.2`、`windows 0.61`，非 Windows 为空实现。
+- 判定同时覆盖 `reason == 9`、`FailureSourceModulePath` 非空、`STATUS_INVALID_IMAGE_HASH (0xC0000428)` 退出码，以兼容 Runtime 150 之前统一上报 `UNEXPECTED(0)` 的旧行为。
+- 三层提示：CIG 场景弹一次原生消息对话框（白屏时仍可见）+ 系统通知 + `ssh://webview-process-failed` 事件与 `webview_health_last_failure` 命令缓存；前端 `App.tsx` 用持久告警条显示被拦截模块路径与排除 `msedgewebview2.exe` 的建议（中英 i18n）。
+
+验证：
+
+- `cargo test --lib`：96 passed（新增 `webview_health` 5 项单测）；
+- `vitest run`：154 passed（新增事件监听与缓存命令 2 项测试）；
+- 真实链路：debug 版启动日志确认 `WebView2 ProcessFailed handler registered (token=20)`；通过 CDP `Page.crash` 触发真实 `ProcessFailed`，日志输出 `reason=crashed (3) kind=renderProcessExited`，重载页面后前端通过缓存事件自动显示持久告警条。CIG 专属分支（原生对话框 + `FailureSourceModulePath`）由单测与代码路径覆盖；本机注入排除规则已生效，故未再复现 3033。

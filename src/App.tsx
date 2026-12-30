@@ -13,7 +13,12 @@ import {
   initSentry,
   isEnabled,
 } from "@/lib/telemetry";
-import { listenSshError } from "@/lib/tauri";
+import {
+  getLastWebviewProcessFailure,
+  listenSshError,
+  listenWebviewProcessFailure,
+  type WebviewProcessFailure,
+} from "@/lib/tauri";
 
 // 首页直接加载，其他页面及其大型依赖在进入对应功能时加载。
 const TerminalPage = lazy(() =>
@@ -60,6 +65,8 @@ export default function App() {
   const { i18n } = useI18n();
   const [showSplash, setShowSplash] = useState(true);
   const [splashFading, setSplashFading] = useState(false);
+  const [webviewFailure, setWebviewFailure] =
+    useState<WebviewProcessFailure | null>(null);
 
   // 应用主题
   useEffect(() => {
@@ -123,6 +130,31 @@ export default function App() {
     };
   }, []);
 
+  // 监听 WebView2 进程失败（CIG 拦截等），展示持久告警条
+  useEffect(() => {
+    let active = true;
+    let unlisten: (() => void) | undefined;
+    const apply = (payload: WebviewProcessFailure) => {
+      if (active) setWebviewFailure(payload);
+    };
+
+    getLastWebviewProcessFailure()
+      .then((cached) => {
+        if (cached) apply(cached);
+      })
+      .catch(() => {});
+
+    listenWebviewProcessFailure(apply).then((fn) => {
+      if (active) unlisten = fn;
+      else fn();
+    });
+
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, []);
+
   return (
     <ErrorBoundary>
       {showSplash && (
@@ -143,6 +175,52 @@ export default function App() {
             />
           </div>
           <p className="mt-3 text-xs text-muted-foreground">Loading...</p>
+        </div>
+      )}
+      {webviewFailure && (
+        <div
+          role="alert"
+          className="sticky top-0 z-[9998] flex items-start gap-3 border-b border-destructive/50 bg-destructive/10 px-4 py-3 text-sm text-foreground shadow-sm backdrop-blur"
+        >
+          <div className="min-w-0 flex-1 space-y-1">
+            <p className="font-semibold text-destructive">
+              {i18n.t(
+                webviewFailure.isIntegrityFailure
+                  ? "webviewFailure.title"
+                  : "webviewFailure.genericTitle",
+              )}
+            </p>
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              {i18n.t(
+                webviewFailure.isIntegrityFailure
+                  ? "webviewFailure.description"
+                  : "webviewFailure.genericDescription",
+              )}
+              {webviewFailure.failureSourceModulePath && (
+                <>
+                  {" "}
+                  {i18n.t("webviewFailure.blockedModule")}:{" "}
+                  <code className="break-all rounded bg-muted px-1 py-0.5 font-mono text-[11px] text-foreground">
+                    {webviewFailure.failureSourceModulePath}
+                  </code>
+                </>
+              )}
+            </p>
+            <p className="text-xs leading-relaxed text-foreground/80">
+              {i18n.t(
+                webviewFailure.isIntegrityFailure
+                  ? "webviewFailure.hint"
+                  : "webviewFailure.genericHint",
+              )}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setWebviewFailure(null)}
+            className="shrink-0 rounded px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
+          >
+            {i18n.t("webviewFailure.dismiss")}
+          </button>
         </div>
       )}
       <Routes>

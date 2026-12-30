@@ -111,6 +111,9 @@ nom = "7.1"
 # keyring 3 has no native backend by default; configure each OS explicitly.
 [target.'cfg(windows)'.dependencies]
 keyring = { version = "3.6", optional = true, features = ["windows-native"] }
+# WebView2 ProcessFailed 监听（CIG 完整性拦截友好提示）
+webview2-com = "0.38.2"
+windows = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Com"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = { version = "3.6", optional = true, features = ["apple-native"] }

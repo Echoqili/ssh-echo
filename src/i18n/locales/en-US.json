@@ -1551,5 +1551,15 @@
     "installed": "Update downloaded and installed successfully. Please restart the app.",
     "installFailed": "Install failed: {{error}}",
     "errorTitle": "Update failed"
+  },
+  "webviewFailure": {
+    "title": "WebView2 renderer blocked by security policy",
+    "genericTitle": "WebView2 process exited unexpectedly",
+    "description": "A security or injection component attempted to load a DLL into WebView2 that failed Windows Code Integrity verification. The interface may fail to load.",
+    "genericDescription": "A WebView2 process exited unexpectedly and the interface may be temporarily unavailable.",
+    "blockedModule": "Blocked module",
+    "hint": "Exclude msedgewebview2.exe (and msedge.exe / chrome.exe) from your security software or sandbox injection rules, then restart SSH ECHO. Do not use --no-sandbox as a long-term workaround.",
+    "genericHint": "Restart SSH ECHO. If this keeps happening, check the diagnostic logs via Settings → Open Log Directory.",
+    "dismiss": "Dismiss"
   }
 }

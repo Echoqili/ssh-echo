@@ -28,6 +28,7 @@ pub mod import;
 pub mod security;
 pub mod keychain;
 pub mod error_event;
+pub mod webview_health;
 
 pub use error::{Error, Result};
 
@@ -180,6 +181,7 @@ pub fn run() {
             config::config_get,
             config::config_set,
             config::config_reset,
+            webview_health::webview_health_last_failure,
         ])
         // 应用初始化
         .setup(|app| {
@@ -189,6 +191,9 @@ pub fn run() {
 
             // 注册全局 AppHandle，用于后台任务发射错误事件
             error_event::set_app_handle(app_handle.clone());
+
+            // 监听 WebView2 进程失败（CIG 拦截第三方 DLL 时给出友好提示）
+            webview_health::install(&app_handle);
 
             // 初始化配置
             let config = config::AppConfig::load(&app_handle)?;

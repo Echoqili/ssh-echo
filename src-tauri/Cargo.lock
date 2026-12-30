@@ -6366,8 +6366,10 @@ dependencies = [
  "toml 0.8.2",
  "uuid",
  "walkdir",
+ "webview2-com",
  "which",
  "whoami",
+ "windows 0.61.3",
  "zeroize",
 ]
 

@@ -1550,5 +1550,15 @@
     "installed": "更新已下载并安装完成，请重启应用。",
     "installFailed": "安装失败：{{error}}",
     "errorTitle": "更新失败"
+  },
+  "webviewFailure": {
+    "title": "WebView2 渲染进程被安全策略拦截",
+    "genericTitle": "WebView2 进程异常退出",
+    "description": "检测到安全软件或注入组件向 WebView2 加载了未通过 Windows 代码完整性校验的 DLL，界面可能无法正常加载。",
+    "genericDescription": "WebView2 进程异常退出，界面可能暂时不可用。",
+    "blockedModule": "被拦截模块",
+    "hint": "请在安全软件 / 沙箱注入规则中排除 msedgewebview2.exe（建议同时排除 msedge.exe、chrome.exe），然后重启 SSH ECHO。请勿使用 --no-sandbox 作为长期方案。",
+    "genericHint": "请重启 SSH ECHO；若反复出现，可通过「设置 → 打开日志目录」查看诊断日志。",
+    "dismiss": "忽略提示"
   }
 }
