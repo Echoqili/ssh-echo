@@ -303,3 +303,19 @@ We can provide a minimal repro and ETW/WER traces on request.
 - `cargo test --lib`：96 passed（新增 `webview_health` 5 项单测）；
 - `vitest run`：154 passed（新增事件监听与缓存命令 2 项测试）；
 - 真实链路：debug 版启动日志确认 `WebView2 ProcessFailed handler registered (token=20)`；通过 CDP `Page.crash` 触发真实 `ProcessFailed`，日志输出 `reason=crashed (3) kind=renderProcessExited`，重载页面后前端通过缓存事件自动显示持久告警条。CIG 专属分支（原生对话框 + `FailureSourceModulePath`）由单测与代码路径覆盖；本机注入排除规则已生效，故未再复现 3033。
+
+### 10.1 Debug 构建受控自检开关
+
+本机 WorkBuddy 升级到 5.14.2（sandbox 5.14.10）后，注入 DLL 已带有效腾讯 EV 签名并能加载进 WebView2，不再产生 CIG 3033，无法直接复现真实拦截。为仍能可视化验收「原生对话框 + 系统通知 + 持久告警条」三层提示，在 `#[cfg(debug_assertions)]` 下加入受控自检（release 构建完全不包含该代码）：
+
+```bash
+SSH_ECHO_TEST_INTEGRITY_FAILURE=1 \
+SSH_ECHO_TEST_FAILURE_MODULE='D:/probe/tsbx-unsigned.dll' \
+./src-tauri/target/debug/ssh-echo.exe
+```
+
+- `SSH_ECHO_TEST_INTEGRITY_FAILURE=1`（或 `true`）才会触发；未设置时无任何副作用。
+- `SSH_ECHO_TEST_FAILURE_MODULE` 可选，省略时使用默认 `tsbx.dll` 示例路径。
+- 延迟 1.5 秒后构造 `reason=integrityFailure(9)`、`exitCode=STATUS_INVALID_IMAGE_HASH` 的失败对象，复用同一 `build_failure` / `record_failure` 路径。
+
+实测结果：原生对话框标题 `SSH ECHO - WebView2 被安全策略拦截`，正文含被拦截模块路径与排除 `msedgewebview2.exe` 建议；关闭弹框后前端 `sticky` 告警条显示同一模块路径与建议，`webview_health_last_failure` 返回完整结构化事件（`.dbg/self-test-dialog-1313670.png`、`.dbg/self-test-banner-final.png`）。

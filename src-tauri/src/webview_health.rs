@@ -153,6 +153,47 @@ fn build_failure(
     }
 }
 
+/// 仅 debug 构建生效的受控自检开关：模拟一次 CIG 完整性失败，
+/// 复用 `build_failure` + `record_failure` 的真实提示路径（原生对话框、系统通知、
+/// 事件广播与缓存），用于在没有真实注入拦截的开发机上验收提示效果。
+///
+/// - `SSH_ECHO_TEST_INTEGRITY_FAILURE=1`（或 `true`）启用
+/// - `SSH_ECHO_TEST_FAILURE_MODULE` 可选，自定义被拦截 DLL 路径
+#[cfg(debug_assertions)]
+pub const DEFAULT_SELF_TEST_MODULE: &str =
+    r"C:\Users\Administrator\AppData\Local\Programs\WorkBuddy-2\versions\5.13.2\resources\app.asar.unpacked\cli\vendor\sandbox\5.13.15\tsbx.dll";
+
+#[cfg(debug_assertions)]
+pub fn debug_integrity_failure(
+    enabled: Option<&str>,
+    module_override: Option<String>,
+) -> Option<WebviewProcessFailure> {
+    let active = matches!(enabled, Some("1") | Some("true") | Some("TRUE"));
+    if !active {
+        return None;
+    }
+    let module = module_override
+        .filter(|p| !p.trim().is_empty())
+        .unwrap_or_else(|| DEFAULT_SELF_TEST_MODULE.to_string());
+    Some(build_failure(
+        REASON_INTEGRITY_FAILURE,
+        1, // COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED
+        Some(STATUS_INVALID_IMAGE_HASH),
+        Some(module),
+        Some("RENDERER_PROCESS".to_string()),
+    ))
+}
+
+#[cfg(debug_assertions)]
+pub fn debug_integrity_failure_from_env() -> Option<WebviewProcessFailure> {
+    debug_integrity_failure(
+        std::env::var("SSH_ECHO_TEST_INTEGRITY_FAILURE")
+            .ok()
+            .as_deref(),
+        std::env::var("SSH_ECHO_TEST_FAILURE_MODULE").ok(),
+    )
+}
+
 /// 缓存、记录日志、广播事件并尽力给出原生提示
 pub fn record_failure(app: &AppHandle, failure: WebviewProcessFailure) {
     log::error!(
@@ -306,6 +347,20 @@ pub fn install(app: &AppHandle) {
     }) {
         log::warn!("WebView2 health monitor dispatch failed: {}", err);
     }
+
+    // 仅 debug 构建：受控自检，延迟到主窗口就绪后走真实提示链路
+    #[cfg(debug_assertions)]
+    if let Some(failure) = debug_integrity_failure_from_env() {
+        log::warn!(
+            "WebView2 health: debug integrity-failure self-test enabled (module={:?})",
+            failure.failure_source_module_path
+        );
+        let app_handle = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+            record_failure(&app_handle, failure);
+        });
+    }
 }
 
 #[cfg(not(windows))]
@@ -353,5 +408,37 @@ mod tests {
         assert!(value.get("isIntegrityFailure").unwrap().as_bool().unwrap());
         assert_eq!(value["failureSourceModulePath"], "a.dll");
         assert!(value.get("reasonCode").is_some());
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn debug_self_test_is_opt_in() {
+        assert!(debug_integrity_failure(None, None).is_none());
+        assert!(debug_integrity_failure(Some("0"), None).is_none());
+        assert!(debug_integrity_failure(Some("yes"), None).is_none());
+        assert!(debug_integrity_failure(Some("1"), None).is_some());
+        assert!(debug_integrity_failure(Some("true"), None).is_some());
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn debug_self_test_reuses_integrity_notice_path() {
+        let failure =
+            debug_integrity_failure(Some("1"), Some("D:\\probe\\unsigned.dll".into())).unwrap();
+        assert!(failure.is_integrity_failure);
+        assert_eq!(failure.reason_code, REASON_INTEGRITY_FAILURE);
+        assert_eq!(failure.exit_code, Some(STATUS_INVALID_IMAGE_HASH));
+        assert_eq!(
+            failure.failure_source_module_path.as_deref(),
+            Some("D:\\probe\\unsigned.dll")
+        );
+        assert!(failure.message.contains("D:\\probe\\unsigned.dll"));
+        assert!(failure.hint.contains("msedgewebview2.exe"));
+
+        let fallback = debug_integrity_failure(Some("1"), Some("   ".into())).unwrap();
+        assert_eq!(
+            fallback.failure_source_module_path.as_deref(),
+            Some(DEFAULT_SELF_TEST_MODULE)
+        );
     }
 }
