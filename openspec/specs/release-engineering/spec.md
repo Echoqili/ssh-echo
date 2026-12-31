@@ -41,6 +41,23 @@
 - [ ] 手动 smoke：连接 → 终端 → SFTP → 端口转发 → 断开
 - [ ] README / CHANGELOG 已更新
 - [ ] 安装包可在干净 VM 中安装并启动
+- [ ] Windows debug 构建完成 WebView2 CIG 提示自检（用法见 6.1），原生对话框、系统通知、持久告警条与 `webview_health_last_failure` 缓存一致；release 构建不含自检入口
+
+### 6.1 WebView2 CIG 提示自检（仅 debug 构建）
+
+当开发机已排除 `msedgewebview2.exe` 注入、无法复现真实 CodeIntegrity 3033 时，用受控开关验证 `ProcessFailed` 提示链路（与真实失败共用 `build_failure` / `record_failure`）：
+
+```bash
+pnpm build
+cargo build --manifest-path src-tauri/Cargo.toml
+SSH_ECHO_TEST_INTEGRITY_FAILURE=1 \
+SSH_ECHO_TEST_FAILURE_MODULE='D:/probe/tsbx-unsigned.dll' \
+./src-tauri/target/debug/ssh-echo.exe
+```
+
+- `SSH_ECHO_TEST_INTEGRITY_FAILURE=1`（或 `true`）才启用；`SSH_ECHO_TEST_FAILURE_MODULE` 可选，省略时使用默认 `tsbx.dll` 示例路径；启动约 1.5 秒后触发一次 `reason=integrityFailure(9)`、`exitCode=STATUS_INVALID_IMAGE_HASH` 的模拟失败。
+- 验收点：原生对话框标题 `SSH ECHO - WebView2 被安全策略拦截`（正文含被拦截模块路径与排除 `msedgewebview2.exe` 建议、不使用 `--no-sandbox` 提示）、系统通知、`ssh://webview-process-failed` 事件与 `webview_health_last_failure` 缓存、前端 sticky 告警条四者信息一致。
+- 该入口在 `#[cfg(debug_assertions)]` 下编译，release 安装包不包含；对应单测 `debug_self_test_is_opt_in`、`debug_self_test_reuses_integrity_notice_path` 需全绿。
 
 ## 7. 质量门禁
 

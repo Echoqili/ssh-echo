@@ -48,3 +48,19 @@ WebGL 终端将文本绘制到 canvas，脚本断言真实输出事件，并保�
 ### 2026-10-18 分屏验收
 
 `SSH_DESKTOP_SPLIT_UI=1` 完整运行退出 0：原生表单连接、标签保持、IPC 往返后，设定远端 shell 变量，切换左右/上下分屏并返回单屏，原始 DOM 保持且变量值一致。详见 [后续测试报告](test-report-2026-10-18.md)。
+
+## WebView2 CIG 提示自检（debug 构建）
+
+用于验收 `src-tauri/src/webview_health.rs` 的 `ProcessFailed` 三层提示。开发机排除 `msedgewebview2.exe` 注入后无法复现真实 CIG 3033，可在 **Windows debug 构建**用受控开关走同一 `build_failure` / `record_failure` 路径：
+
+```bash
+pnpm build
+cargo build --manifest-path src-tauri/Cargo.toml
+SSH_ECHO_TEST_INTEGRITY_FAILURE=1 \
+SSH_ECHO_TEST_FAILURE_MODULE='D:/probe/tsbx-unsigned.dll' \
+./src-tauri/target/debug/ssh-echo.exe
+```
+
+- `SSH_ECHO_TEST_INTEGRITY_FAILURE=1`（或 `true`）启用，未设置时无任何副作用；`SSH_ECHO_TEST_FAILURE_MODULE` 可选，省略时使用默认 `tsbx.dll` 示例路径；启动约 1.5 秒后模拟一次 `reason=integrityFailure(9)`、`exitCode=STATUS_INVALID_IMAGE_HASH` 的渲染进程失败。
+- 检查项：原生对话框 `SSH ECHO - WebView2 被安全策略拦截`（含模块路径、排除 `msedgewebview2.exe` 建议及不使用 `--no-sandbox` 提示）、系统通知、`ssh://webview-process-failed` 事件、`webview_health_last_failure` 返回的结构化对象、前端 sticky 告警条。
+- 仅 `#[cfg(debug_assertions)]` 编译，release 构建不包含该入口；发布前 checklist 见 [Release Engineering Spec](../openspec/specs/release-engineering/spec.md) §6.1，背景说明见 [WebView2 白屏调查](webview2-159-blank-screen-investigation.md) §10.1。
